@@ -1,0 +1,231 @@
+"""Stage 0 dependency lockfile reader, shim joiner, and latest-GA audit."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import re
+import tomllib
+from pathlib import Path
+from typing import Literal
+from urllib.parse import quote
+
+from pydantic import BaseModel, Field
+
+from hypragent.config import HypragentConfig, has_typescript_stack
+from hypragent.fs import read_json_object
+from hypragent.shims import ShimEntry, index_shims
+
+Ecosystem = Literal["python", "npm"]
+
+_REQ_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+_PNPM_PKG_RE = re.compile(r"^\s{2}['\"]?(@?[^@:'\"]+)@([^'\":(]+)")
+
+
+class DependencyStatus(BaseModel):
+    """Status of one locked direct or shim-referenced dependency."""
+
+    ecosystem: Ecosystem
+    name: str
+    locked_version: str | None = None
+    latest_version: str | None = None
+    outdated: bool = False
+    shims: list[ShimEntry] = Field(default_factory=list)
+
+
+class DepAuditReport(BaseModel):
+    """Structured Stage 0 dependency and shim-join report."""
+
+    ok: bool
+    offline: bool
+    dependencies: list[DependencyStatus] = Field(default_factory=list)
+    active_shims: list[ShimEntry] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+def _norm_py_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).strip("-").lower()
+
+
+def _read_uv_lock_versions(lock_path: Path) -> dict[str, str]:
+    if not lock_path.is_file():
+        return {}
+    parsed = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+    packages = parsed.get("package")
+    if not isinstance(packages, list):
+        return {}
+    versions: dict[str, str] = {}
+    for pkg in packages:
+        if isinstance(pkg, dict):
+            name = pkg.get("name")
+            version = pkg.get("version")
+            if isinstance(name, str) and isinstance(version, str):
+                versions[_norm_py_name(name)] = version
+    return versions
+
+
+def _read_direct_python_deps(pyproject_path: Path) -> list[str]:
+    if not pyproject_path.is_file():
+        return []
+    parsed = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    names: list[str] = []
+    project = parsed.get("project")
+    if isinstance(project, dict):
+        deps = project.get("dependencies")
+        if isinstance(deps, list):
+            for req in deps:
+                if isinstance(req, str):
+                    match = _REQ_NAME_RE.match(req)
+                    if match:
+                        names.append(_norm_py_name(match.group(1)))
+    return sorted(set(names))
+
+
+def _read_pnpm_lock_versions(lock_path: Path) -> dict[str, str]:
+    if not lock_path.is_file():
+        return {}
+    versions: dict[str, str] = {}
+    in_packages = False
+    for line in lock_path.read_text(encoding="utf-8").splitlines():
+        if not line.startswith(" "):
+            in_packages = line.strip() == "packages:"
+            continue
+        if not in_packages:
+            continue
+        match = _PNPM_PKG_RE.match(line)
+        if match:
+            name, ver = match.group(1).strip(), match.group(2).strip()
+            versions.setdefault(name, ver)
+    return versions
+
+
+def _read_direct_npm_deps(package_json: Path) -> list[str]:
+    if not package_json.is_file():
+        return []
+    data = read_json_object(package_json)
+    names: set[str] = set()
+    for section in ("dependencies", "devDependencies"):
+        table = data.get(section)
+        if isinstance(table, dict):
+            names.update(str(k) for k in table)
+    return sorted(names)
+
+
+def _fetch_json_https(
+    host: str, path: str, *, timeout: float = 5.0
+) -> dict[str, object] | None:
+    conn = http.client.HTTPSConnection(host, timeout=timeout)
+    try:
+        conn.request("GET", path, headers={"Accept": "application/json"})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return None
+        loaded: object = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(loaded, dict):
+            return None
+        normalized: dict[str, object] = {str(k): v for k, v in loaded.items()}
+        return normalized
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    finally:
+        conn.close()
+
+
+def _fetch_pypi_latest(name: str) -> str | None:
+    payload = _fetch_json_https("pypi.org", f"/pypi/{quote(name)}/json")
+    if payload is None:
+        return None
+    info = payload.get("info")
+    if isinstance(info, dict):
+        ver = info.get("version")
+        if isinstance(ver, str):
+            return ver
+    return None
+
+
+def _fetch_npm_latest(name: str) -> str | None:
+    payload = _fetch_json_https(
+        "registry.npmjs.org", f"/{quote(name, safe='@/')}/latest"
+    )
+    if payload is None:
+        return None
+    ver = payload.get("version")
+    return ver if isinstance(ver, str) else None
+
+
+def audit_dependencies(
+    project_root: Path,
+    config: HypragentConfig,
+    *,
+    offline: bool = False,
+) -> DepAuditReport:
+    """Inspect locked dependency versions and join them against active `SHIM()` tags."""
+    root = project_root.resolve()
+    shims = index_shims(root, config)
+    shims_by_pkg: dict[str, list[ShimEntry]] = {}
+    for entry in shims:
+        norm = _norm_py_name(entry.package)
+        lower = entry.package.lower()
+        shims_by_pkg.setdefault(norm, []).append(entry)
+        if lower != norm:
+            shims_by_pkg.setdefault(lower, []).append(entry)
+
+    statuses: list[DependencyStatus] = []
+    warnings: list[str] = []
+
+    if "python" in config.stacks:
+        locked_py = _read_uv_lock_versions(root / "uv.lock")
+        direct_py = _read_direct_python_deps(root / "pyproject.toml")
+        for name in direct_py:
+            locked = locked_py.get(name)
+            latest = None if offline else _fetch_pypi_latest(name)
+            outdated = latest is not None and locked is not None and latest != locked
+            pkg_shims = shims_by_pkg.get(name, [])
+            if outdated and pkg_shims:
+                warnings.append(
+                    f"Python `{name}` has newer release {latest} (locked {locked}) "
+                    f"and {len(pkg_shims)} active SHIM(s) to re-evaluate."
+                )
+            statuses.append(
+                DependencyStatus(
+                    ecosystem="python",
+                    name=name,
+                    locked_version=locked,
+                    latest_version=latest,
+                    outdated=outdated,
+                    shims=pkg_shims,
+                )
+            )
+
+    if has_typescript_stack(config.stacks):
+        ts_root = root if config.web_dir == "." else root / config.web_dir
+        locked_npm = _read_pnpm_lock_versions(ts_root / "pnpm-lock.yaml")
+        direct_npm = _read_direct_npm_deps(ts_root / "package.json")
+        for name in direct_npm:
+            locked = locked_npm.get(name)
+            latest = None if offline else _fetch_npm_latest(name)
+            outdated = latest is not None and locked is not None and latest != locked
+            pkg_shims = shims_by_pkg.get(name.lower(), [])
+            if outdated and pkg_shims:
+                warnings.append(
+                    f"npm `{name}` has newer release {latest} (locked {locked}) "
+                    f"and {len(pkg_shims)} active SHIM(s) to re-evaluate."
+                )
+            statuses.append(
+                DependencyStatus(
+                    ecosystem="npm",
+                    name=name,
+                    locked_version=locked,
+                    latest_version=latest,
+                    outdated=outdated,
+                    shims=pkg_shims,
+                )
+            )
+
+    return DepAuditReport(
+        ok=True,
+        offline=offline,
+        dependencies=statuses,
+        active_shims=shims,
+        warnings=warnings,
+    )

@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-import json
 import re
 from copy import deepcopy
 
-from hypragent.config import Profile, WebFramework
-from hypragent.fs import format_json
+from hypragent.config import Profile, WebFramework, detect_web_framework
+from hypragent.fs import format_json, parse_jsonc_object
+
+__all__ = [
+    "detect_web_framework",
+    "merge_package_json",
+    "merge_tsconfig_json",
+    "normalize_npm_name",
+    "unscoped_bin_name",
+]
 
 _NPM_SEGMENT_RE = re.compile(r"[^a-z0-9._-]+")
 
 _BASE_DEV_DEPS: dict[str, str] = {
-    "@types/node": "^26.6.11",
+    "@types/node": "^22.20.7",
     "fast-check": "^4.11.0",
     "knip": "^6.55.0",
     "oxfmt": "^0.82.0",
@@ -43,6 +50,12 @@ _API_DEPS: dict[str, str] = {
     "hono": "^5.0.0",
 }
 
+_LIB_DECL_BUILD_CMD = (
+    "vite build && tsc --ignoreConfig --noEmit false --declaration "
+    "--emitDeclarationOnly --module ESNext --moduleResolution bundler "
+    "--target ES2023 --strict --skipLibCheck --outDir dist src/index.ts"
+)
+
 
 def normalize_npm_name(raw_name: str) -> str:
     """Normalize a raw directory or package name into a valid npm package name."""
@@ -62,30 +75,11 @@ def normalize_npm_name(raw_name: str) -> str:
     return cleaned
 
 
-def detect_web_framework(package_data: dict[str, object]) -> WebFramework | None:
-    """Infer an optional UI framework from existing `package.json` dependencies."""
-    deps: set[str] = set()
-    for section in ("dependencies", "devDependencies"):
-        table = package_data.get(section)
-        if isinstance(table, dict):
-            deps.update(str(k) for k in table)
-    if "svelte" in deps:
-        return "svelte"
-    if "react" in deps:
-        return "react"
-    return None
-
-
-def _parse_json_object(raw_json: str, label: str) -> dict[str, object]:
-    if not raw_json.strip():
-        return {}
-    try:
-        loaded: object = json.loads(raw_json)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"Invalid JSON in {label}: {exc}") from exc
-    if not isinstance(loaded, dict):
-        raise ValueError(f"Expected top-level JSON object in {label}.")
-    return {str(key): value for key, value in loaded.items()}
+def unscoped_bin_name(npm_name: str) -> str:
+    """Return the valid npm `bin` command name (stripping any `@scope/` prefix)."""
+    if npm_name.startswith("@") and "/" in npm_name:
+        return npm_name.split("/", 1)[1]
+    return npm_name
 
 
 def _ensure_object(parent: dict[str, object], key: str) -> dict[str, object]:
@@ -130,11 +124,14 @@ def _default_scripts(
     elif profile == "api":
         scripts["start"] = "node dist/server.js"
     targets = _fmt_targets(framework)
+    build_cmd = (
+        _LIB_DECL_BUILD_CMD if framework is None and profile == "lib" else "vite build"
+    )
     scripts.update(
         {
             "fmt": f"oxfmt --write {targets}",
             "fmt:check": f"oxfmt --check {targets}",
-            "lint": "oxlint --deny-warnings src",
+            "lint": "oxlint --deny-warnings src vite.config.ts",
             "check": (
                 "svelte-check --tsconfig ./tsconfig.json"
                 if framework == "svelte"
@@ -142,7 +139,7 @@ def _default_scripts(
             ),
             "deadcode": "knip",
             "test": "vitest run",
-            "build": "vite build",
+            "build": build_cmd,
         }
     )
     if standalone:
@@ -208,13 +205,32 @@ def merge_package_json(
     standalone: bool = True,
 ) -> str:
     """Merge strict hypragent TypeScript defaults into `package.json`."""
-    data = deepcopy(_parse_json_object(raw_json, "package.json"))
+    is_new = not raw_json.strip()
+    data = deepcopy(parse_jsonc_object(raw_json, "package.json"))
     data.setdefault("name", project_name)
     data.setdefault("version", "0.1.0")
-    data.setdefault("private", True)
-    data.setdefault("type", "module")
-    if framework is None and profile == "cli":
-        data.setdefault("bin", {project_name: "./dist/cli.js"})
+
+    # Apply packaging defaults only on fresh manifests; never alter existing CJS
+    # or publishable brownfield packages.
+    if is_new:
+        data.setdefault("type", "module")
+        if framework is None and profile == "lib":
+            data.setdefault("types", "./dist/index.d.ts")
+            data.setdefault(
+                "exports",
+                {
+                    ".": {
+                        "types": "./dist/index.d.ts",
+                        "import": "./dist/index.js",
+                    }
+                },
+            )
+            data.setdefault("files", ["dist"])
+        else:
+            data.setdefault("private", True)
+        if framework is None and profile == "cli":
+            data.setdefault("bin", {unscoped_bin_name(project_name): "./dist/cli.js"})
+            data.setdefault("files", ["dist"])
 
     scripts = _ensure_object(data, "scripts")
     for key, command in _default_scripts(
@@ -247,24 +263,25 @@ def merge_package_json(
     return format_json(data)
 
 
-def merge_tsconfig_json(
-    raw_json: str,
+def _tsconfig_defaults(
     *,
-    framework: WebFramework | None = None,
-) -> str:
-    """Merge strict TypeScript `compilerOptions` and `include` into `tsconfig.json`."""
-    data = deepcopy(_parse_json_object(raw_json, "tsconfig.json"))
-    compiler = _ensure_object(data, "compilerOptions")
-
-    defaults: dict[str, object] = {
-        "target": "ES2023",
-        "module": "ESNext",
-        "moduleResolution": "bundler",
+    framework: WebFramework | None,
+    has_extends: bool,
+) -> dict[str, object]:
+    strict_defaults: dict[str, object] = {
         "strict": True,
         "noUncheckedIndexedAccess": True,
         "verbatimModuleSyntax": True,
         "noFallthroughCasesInSwitch": True,
         "noImplicitOverride": True,
+    }
+    if has_extends:
+        return strict_defaults
+    defaults: dict[str, object] = {
+        "target": "ES2023",
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        **strict_defaults,
         "isolatedModules": True,
         "noEmit": True,
         "skipLibCheck": True,
@@ -272,29 +289,44 @@ def merge_tsconfig_json(
     if framework is None:
         defaults["lib"] = ["ES2023"]
         defaults["types"] = ["node"]
+        return defaults
+    defaults["lib"] = ["ES2023", "DOM", "DOM.Iterable"]
+    defaults["types"] = ["vite/client"]
+    if framework == "react":
+        defaults["jsx"] = "react-jsx"
     else:
-        defaults["lib"] = ["ES2023", "DOM", "DOM.Iterable"]
-        defaults["types"] = ["vite/client"]
-        if framework == "react":
-            defaults["jsx"] = "react-jsx"
-        else:
-            defaults["resolveJsonModule"] = True
+        defaults["resolveJsonModule"] = True
+    return defaults
 
-    for key, value in defaults.items():
+
+def merge_tsconfig_json(
+    raw_json: str,
+    *,
+    framework: WebFramework | None = None,
+) -> str:
+    """Merge strict TypeScript `compilerOptions` and `include` into `tsconfig.json`."""
+    data = deepcopy(parse_jsonc_object(raw_json, "tsconfig.json"))
+    compiler = _ensure_object(data, "compilerOptions")
+    has_extends = isinstance(data.get("extends"), (str, list))
+
+    for key, value in _tsconfig_defaults(
+        framework=framework, has_extends=has_extends
+    ).items():
         compiler.setdefault(key, value)
 
-    raw_include = data.get("include")
-    if raw_include is None:
-        include: list[object] = []
-        data["include"] = include
-    elif isinstance(raw_include, list):
-        include = list(raw_include)
-        data["include"] = include
-    else:
-        raise ValueError("Expected JSON array at `include` in tsconfig.json.")
+    if not has_extends:
+        raw_include = data.get("include")
+        if raw_include is None:
+            include: list[object] = []
+            data["include"] = include
+        elif isinstance(raw_include, list):
+            include = list(raw_include)
+            data["include"] = include
+        else:
+            raise ValueError("Expected JSON array at `include` in tsconfig.json.")
 
-    for entry in ("src", "vite.config.ts"):
-        if entry not in include:
-            include.append(entry)
+        for entry in ("src", "vite.config.ts"):
+            if entry not in include:
+                include.append(entry)
 
     return format_json(data)

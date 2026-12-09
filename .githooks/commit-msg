@@ -3,12 +3,19 @@
 set -eu
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 if [ -x "$repo_root/.venv/bin/hypragent" ]; then
-  exec "$repo_root/.venv/bin/hypragent" commits check --hook --file "$1"
+  exec "$repo_root/.venv/bin/hypragent" commits check "$repo_root" --hook --file "$1"
+fi
+if [ -x "$repo_root/.venv/Scripts/hypragent.exe" ]; then
+  exec "$repo_root/.venv/Scripts/hypragent.exe" commits check "$repo_root" --hook --file "$1"
 fi
 if [ -f "$repo_root/uv.lock" ] && grep -Fq 'name = "hypragent"' "$repo_root/uv.lock"; then
-  exec uv run --quiet hypragent commits check --hook --file "$1"
+  exec uv run --quiet hypragent commits check "$repo_root" --hook --file "$1"
 fi
 if command -v hypragent >/dev/null 2>&1; then
-  exec hypragent commits check --hook --file "$1"
+  exec hypragent commits check "$repo_root" --hook --file "$1"
 fi
-exec uv run --quiet hypragent commits check --hook --file "$1"
+if command -v uvx >/dev/null 2>&1; then
+  exec uvx --quiet hypragent commits check "$repo_root" --hook --file "$1"
+fi
+  echo 'hypragent error: hypragent not found on PATH. Install via `uv tool install hypragent` or run inside a project venv.' >&2
+  exit 127

@@ -5,7 +5,7 @@ UV ?= uv
 PYTEST_ARGS ?=
 COMMIT_BASE ?=
 
-.PHONY: help sync hooks fmt test check check-commits
+.PHONY: help sync hooks fmt test hygiene shims deps gate check check-commits
 
 ##@ General
 help: ## Show available targets
@@ -30,6 +30,18 @@ fmt: ## Auto-format Python and Markdown files
 test: ## Run pytest suite (override via PYTEST_ARGS="-k ...")
 	$(UV) run pytest $(PYTEST_ARGS)
 
+hygiene: ## Run Stage 1 architectural hygiene & ratchet check
+	$(UV) run hypragent hygiene
+
+shims: ## Audit SHIM() tags and quarantine rules
+	$(UV) run hypragent shims
+
+deps: ## Inspect locked dependencies joined against active SHIM() tags
+	$(UV) run hypragent deps --offline
+
+gate: ## Run the unified Stage 1 gate
+	$(UV) run hypragent gate
+
 check-commits: ## Validate commits since merge-base with target branch
 	$(UV) run hypragent commits check --range $(if $(COMMIT_BASE),--base "$(COMMIT_BASE)")
 
@@ -43,4 +55,6 @@ check: ## Run full Stage 1 verification gate
 	$(UV) run pytest
 	$(UV) run hypragent vscode check
 	$(UV) run hypragent hooks check
+	$(UV) run hypragent hygiene
+	$(UV) run hypragent shims
 	git diff --check

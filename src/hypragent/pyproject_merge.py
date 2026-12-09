@@ -18,10 +18,11 @@ from hypragent.config import (
 )
 
 _REQ_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
-_PY_VERSION_RE = re.compile(r"3\.(\d+)")
+_PY_LOWER_RE = re.compile(r"(?:>=|==|~=)\s*3\.(\d+)")
+_PY_ANY_RE = re.compile(r"3\.(\d+)")
 
 TableLike = Container | AbstractTable | OutOfOrderTableProxy
-_TABLE_TYPES = (Container, AbstractTable, OutOfOrderTableProxy)
+TABLE_TYPES = (Container, AbstractTable, OutOfOrderTableProxy)
 
 _BASE_DEV_DEPS: tuple[str, ...] = (
     "deptry>=0.23.0",
@@ -45,6 +46,18 @@ _BANNED_APIS: dict[str, str] = {
     "aiohttp": "Use httpx2 (or httpx) for HTTP requests.",
     "urllib.request": "Use httpx2 (or httpx) for HTTP requests.",
 }
+
+_VULTURE_IGNORE_DECORATORS: list[str] = [
+    "@*.command",
+    "@*.callback",
+    "@*.get",
+    "@*.post",
+    "@*.put",
+    "@*.delete",
+    "@*.patch",
+    "@field_validator",
+    "@model_validator",
+]
 
 
 def normalize_dist_name(raw_name: str) -> str:
@@ -75,7 +88,7 @@ def _ensure_table(parent: TableLike, *keys: str) -> TableLike:
             table = tomlkit.table(is_super_table=index < len(keys) - 1)
             current[key] = table
             current = table
-        elif isinstance(existing, _TABLE_TYPES):
+        elif isinstance(existing, TABLE_TYPES):
             current = existing
         else:
             raise ValueError(f"Expected TOML table at `{'.'.join(keys)}`.")
@@ -109,6 +122,43 @@ def _ensure_list_items(
             seen.add(token)
 
 
+def _merge_stacks(hypr: TableLike, requested: Sequence[Stack]) -> list[Stack]:
+    """Union requested stacks into existing `[tool.hypragent].stacks` cleanly."""
+    existing = hypr.get("stacks")
+    if existing is None:
+        arr = tomlkit.array()
+        for stack in requested:
+            if stack not in arr:
+                arr.append(stack)
+        hypr["stacks"] = arr
+        return list(requested)
+    if not isinstance(existing, Array):
+        raise ValueError("Expected TOML array at `tool.hypragent.stacks`.")
+
+    current_vals = [str(v) for v in existing]
+    for stack in requested:
+        if stack in current_vals:
+            continue
+        # Avoid storing both `typescript` and its `typescript-web` alias together.
+        if stack in {"typescript", "typescript-web"} and (
+            "typescript" in current_vals or "typescript-web" in current_vals
+        ):
+            continue
+        existing.append(stack)
+        current_vals.append(stack)
+    result: list[Stack] = []
+    for item in current_vals:
+        if item == "python":
+            result.append("python")
+        elif item == "rust-pyo3":
+            result.append("rust-pyo3")
+        elif item == "typescript":
+            result.append("typescript")
+        elif item == "typescript-web":
+            result.append("typescript-web")
+    return result
+
+
 def _set_default(table: TableLike, key: str, value: object) -> None:
     if key not in table:
         table[key] = value
@@ -118,12 +168,15 @@ def infer_python_minor(raw_toml: str) -> int:
     """Infer target Python 3.x minor version from `project.requires-python`."""
     doc = tomlkit.parse(raw_toml)
     project = doc.get("project")
-    if isinstance(project, _TABLE_TYPES):
+    if isinstance(project, TABLE_TYPES):
         requires = project.get("requires-python")
         if isinstance(requires, str):
-            match = _PY_VERSION_RE.search(requires)
-            if match:
-                return int(match.group(1))
+            lower_matches = [int(m.group(1)) for m in _PY_LOWER_RE.finditer(requires)]
+            if lower_matches:
+                return min(lower_matches)
+            any_matches = [int(m.group(1)) for m in _PY_ANY_RE.finditer(requires)]
+            if any_matches:
+                return min(any_matches)
     return 12
 
 
@@ -131,10 +184,10 @@ def has_configured_uv_index(raw_toml: str) -> bool:
     """Return True if `pyproject.toml` already declares `[[tool.uv.index]]`."""
     doc = tomlkit.parse(raw_toml)
     tool = doc.get("tool")
-    if not isinstance(tool, _TABLE_TYPES):
+    if not isinstance(tool, TABLE_TYPES):
         return False
     uv_tbl = tool.get("uv")
-    if not isinstance(uv_tbl, _TABLE_TYPES):
+    if not isinstance(uv_tbl, TABLE_TYPES):
         return False
     indexes = uv_tbl.get("index")
     return isinstance(indexes, (AoT, Array)) and len(indexes) > 0
@@ -146,21 +199,35 @@ def _ensure_uv_index(doc: tomlkit.TOMLDocument, index: PackageIndexConfig) -> No
     if existing is None:
         aot = tomlkit.aot()
         uv_tbl["index"] = aot
-    elif isinstance(existing, AoT):
-        aot = existing
-    else:
-        raise ValueError("Expected `[[tool.uv.index]]` array of tables.")
+        existing = aot
 
-    for entry in aot:
-        if entry.get("url") == index.url or entry.get("name") == index.name:
-            return
+    if isinstance(existing, AoT):
+        for entry in existing:
+            if entry.get("url") == index.url or entry.get("name") == index.name:
+                return
+        item = tomlkit.table()
+        item["name"] = index.name
+        item["url"] = index.url
+        if index.default:
+            item["default"] = True
+        existing.append(item)
+        return
 
-    item = tomlkit.table()
-    item["name"] = index.name
-    item["url"] = index.url
-    if index.default:
-        item["default"] = True
-    aot.append(item)
+    if isinstance(existing, Array):
+        for entry in existing:
+            if isinstance(entry, dict) and (
+                entry.get("url") == index.url or entry.get("name") == index.name
+            ):
+                return
+        inline = tomlkit.inline_table()
+        inline.append("name", index.name)
+        inline.append("url", index.url)
+        if index.default:
+            inline.append("default", True)
+        existing.append(inline)
+        return
+
+    raise ValueError("Expected `[[tool.uv.index]]` array or array of tables.")
 
 
 def _merge_tool_linters(
@@ -235,8 +302,10 @@ def _merge_tool_linters(
         _ensure_list_items(per_rule, "DEP002", dep002_ignores, by_req=False)
 
     vulture = _ensure_table(doc, "tool", "vulture")
-    _set_default(vulture, "min_confidence", 80)
-    _set_default(vulture, "paths", ["src"])
+    _set_default(vulture, "min_confidence", 60)
+    _set_default(vulture, "paths", ["src", "tests"])
+    _set_default(vulture, "ignore_decorators", list(_VULTURE_IGNORE_DECORATORS))
+    _set_default(vulture, "ignore_names", ["cls", "model_config", "test_*"])
 
 
 def merge_pyproject_toml(
@@ -245,23 +314,30 @@ def merge_pyproject_toml(
     project_name: str,
     package_name: str,
     profile: Profile,
-    stacks: list[Stack],
+    stacks: Sequence[Stack],
     web_framework: WebFramework | None,
     with_db: bool,
+    web_dir: str | None = None,
     index: PackageIndexConfig | None = None,
 ) -> str:
     """Merge strict hypragent defaults into `pyproject.toml`, preserving comments."""
     doc = tomlkit.parse(raw_toml)
-    project = _ensure_table(doc, "project")
 
     runtime_deps = list(_PROFILE_DEPS[profile])
     if with_db:
         runtime_deps.append("sqlmodel>=0.0.24")
-    _ensure_list_items(project, "dependencies", runtime_deps, by_req=True)
 
-    if profile == "cli":
-        scripts = _ensure_table(project, "scripts")
-        _set_default(scripts, project_name, f"{package_name}.cli:app")
+    # Preserve tooling-only pyproject.toml files unless runtime deps/scripts are needed.
+    existing_project = doc.get("project")
+    if isinstance(existing_project, TABLE_TYPES) or runtime_deps or profile == "cli":
+        project = _ensure_table(doc, "project")
+        if runtime_deps:
+            _ensure_list_items(project, "dependencies", runtime_deps, by_req=True)
+        if profile == "cli":
+            scripts = _ensure_table(project, "scripts")
+            _set_default(scripts, project_name, f"{package_name}.cli:app")
+    elif existing_project is not None:
+        raise ValueError("Expected TOML table at `project`.")
 
     dep_groups = _ensure_table(doc, "dependency-groups")
     dev_deps = list(_BASE_DEV_DEPS)
@@ -279,11 +355,11 @@ def merge_pyproject_toml(
     )
 
     hypr = _ensure_table(doc, "tool", "hypragent")
-    _set_default(hypr, "stacks", list(stacks))
+    merged_stacks = _merge_stacks(hypr, stacks)
     if web_framework is not None:
         _set_default(hypr, "web_framework", web_framework)
-    if has_typescript_stack(stacks) and "python" in stacks:
-        _set_default(hypr, "web_dir", "web")
+    if has_typescript_stack(merged_stacks) and "python" in merged_stacks:
+        _set_default(hypr, "web_dir", web_dir or "web")
     hypr_vscode = _ensure_table(doc, "tool", "hypragent", "vscode")
     _set_default(hypr_vscode, "sync", True)
 

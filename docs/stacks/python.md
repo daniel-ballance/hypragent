@@ -2,8 +2,6 @@
 
 Following [Cozy, ergonomic defaults (the Rule of Two)](../philosophy.md#cozy-ergonomic-defaults-the-rule-of-two): for every recurring Python problem, pick **one** default—preferring the standard library when it is clean and boring, and otherwise leaning first on cohesive, ergonomic ecosystems (**Astral**, **Pydantic**, and **tiangolo**) that pair coziness with strict, deterministic signal.
 
-Entries marked *(confirm)* are open slots where we should settle on a single blessed choice.
-
 ## Ecosystem Gravity
 
 When evaluating a Python tool or library, prefer this order:
@@ -48,8 +46,8 @@ When stdlib falls short, standardize on one library per category and ban competi
 | Layered configuration | `pydantic-settings` | Scattered `os.getenv()` calls across modules |
 | HTTP APIs / web servers | `fastapi` *(tiangolo)* + `uvicorn` (`starlette` when only a bare ASGI layer is needed) | Ad-hoc WSGI stacks or mismatched frameworks |
 | Relational database / ORM | `sqlmodel` *(tiangolo)* | Hand-written SQL string assembly or split Pydantic/ORM schemas |
-| HTTP client | `httpx2` *(or `httpx` where `httpx2` is unavailable)* | `requests`, `aiohttp`, `urllib.request` |
-| Structured async / retries | `anyio`, `tenacity` *(confirm)* | Hand-rolled retry/backoff loops |
+| HTTP client | `httpx2` *(or `httpx` where Starlette/ecosystem peers still require it)* | `requests`, `aiohttp`, `urllib.request` |
+| Structured async / retries | `anyio` + `tenacity` | Hand-rolled retry/backoff loops |
 | Format-preserving TOML writes | `tomlkit` | Regex-patching or rewriting user TOML files |
 | YAML | `pyyaml` (`safe_load` only) | Unsafe loaders |
 | Live CPU profiling | `py-spy` | Guessing hotspots without flamegraphs |
@@ -96,4 +94,4 @@ When stdlib falls short, standardize on one library per category and ban competi
 
 ---
 
-*Companion stacks: [Rust + PyO3 + Maturin](rust-pyo3.md) and [TypeScript, React Web & Svelte](typescript-web.md).*
+*Companion stacks: [Rust + PyO3 + Maturin](rust-pyo3.md) and [TypeScript (with Optional React & Svelte)](typescript-web.md).*

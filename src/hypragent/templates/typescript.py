@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from hypragent.config import Profile, WebFramework
+from hypragent.config import HypragentConfig, Profile, WebFramework
+from hypragent.steps import stage1_steps
+from hypragent.templates.ci import format_step_command
+from hypragent.ts_merge import unscoped_bin_name
 
 
 def render_ts_gitignore() -> str:
@@ -12,6 +15,7 @@ def render_ts_gitignore() -> str:
         "node_modules/",
         "dist/",
         ".vite/",
+        ".env",
         "coverage/",
         "*.tsbuildinfo",
         "",
@@ -209,16 +213,18 @@ def render_ts_index() -> str:
 
 def render_ts_cli(project_name: str) -> str:
     """Render a zero-dependency strictly typed Node CLI entrypoint."""
+    bin_cmd = unscoped_bin_name(project_name)
     return (
-        'import { parseArgs } from "node:util";\n'
-        'import { pathToFileURL } from "node:url";\n\n'
+        'import { realpathSync } from "node:fs";\n'
+        'import { pathToFileURL } from "node:url";\n'
+        'import { parseArgs } from "node:util";\n\n'
         'export const VERSION = "0.1.0";\n\n'
         "export interface CliOutput {\n"
         "  readonly exitCode: number;\n"
         "  readonly stdout: string;\n"
         "}\n\n"
-        "export function runCli(argv: readonly string[]): CliOutput {\n"
-        "  const { values, positionals } = parseArgs({\n"
+        "function parseCliArgs(argv: readonly string[]) {\n"
+        "  return parseArgs({\n"
         "    args: [...argv],\n"
         "    allowPositionals: true,\n"
         "    options: {\n"
@@ -226,23 +232,40 @@ def render_ts_cli(project_name: str) -> str:
         '      version: { type: "boolean", short: "v", default: false },\n'
         "    },\n"
         "  });\n"
-        '  if (values.version || positionals[0] === "version") {\n'
-        f"    return {{ exitCode: 0, stdout: `{project_name} ${{VERSION}}\\n` }};\n"
+        "}\n\n"
+        "export function runCli(argv: readonly string[]): CliOutput {\n"
+        "  let parsed: ReturnType<typeof parseCliArgs>;\n"
+        "  try {\n"
+        "    parsed = parseCliArgs(argv);\n"
+        "  } catch (err) {\n"
+        "    const msg = err instanceof Error ? err.message : String(err);\n"
+        "    return { exitCode: 2, stdout: `Error: ${msg}\\n` };\n"
         "  }\n"
-        "  if (values.help || positionals.length === 0) {\n"
+        '  if (parsed.values.version || parsed.positionals[0] === "version") {\n'
+        f"    return {{ exitCode: 0, stdout: `{bin_cmd} ${{VERSION}}\\n` }};\n"
+        "  }\n"
+        "  if (parsed.values.help || parsed.positionals.length === 0) {\n"
         "    return {\n"
         "      exitCode: 0,\n"
-        f'      stdout: "Usage: {project_name} [--version | --help]\\n",\n'
+        f'      stdout: "Usage: {bin_cmd} [--version | --help]\\n",\n'
         "    };\n"
         "  }\n"
         "  return {\n"
         "    exitCode: 2,\n"
-        "    stdout: `Unknown command: ${positionals[0]}\\n`,\n"
+        "    stdout: `Unknown command: ${parsed.positionals[0]}\\n`,\n"
         "  };\n"
         "}\n\n"
-        "const entryPath = process.argv[1];\n"
-        "if (entryPath !== undefined && "
-        "import.meta.url === pathToFileURL(entryPath).href) {\n"
+        "function isDirectEntry(entryPath: string | undefined): boolean {\n"
+        "  if (entryPath === undefined) {\n"
+        "    return false;\n"
+        "  }\n"
+        "  try {\n"
+        "    return import.meta.url === pathToFileURL(realpathSync(entryPath)).href;\n"
+        "  } catch {\n"
+        "    return false;\n"
+        "  }\n"
+        "}\n\n"
+        "if (isDirectEntry(process.argv[1])) {\n"
         "  const result = runCli(process.argv.slice(2));\n"
         "  process.stdout.write(result.stdout);\n"
         "  process.exitCode = result.exitCode;\n"
@@ -252,6 +275,7 @@ def render_ts_cli(project_name: str) -> str:
 
 def render_ts_cli_test(project_name: str) -> str:
     """Render behavioral + property tests for `src/cli.ts`."""
+    bin_cmd = unscoped_bin_name(project_name)
     return (
         'import fc from "fast-check";\n'
         'import { describe, expect, it } from "vitest";\n\n'
@@ -260,7 +284,12 @@ def render_ts_cli_test(project_name: str) -> str:
         '  it("prints package version on --version", () => {\n'
         '    const result = runCli(["--version"]);\n'
         "    expect(result.exitCode).toBe(0);\n"
-        f"    expect(result.stdout).toBe(`{project_name} ${{VERSION}}\\n`);\n"
+        f"    expect(result.stdout).toBe(`{bin_cmd} ${{VERSION}}\\n`);\n"
+        "  });\n\n"
+        '  it("returns exit code 2 on unknown options", () => {\n'
+        '    const result = runCli(["--unknown-flag"]);\n'
+        "    expect(result.exitCode).toBe(2);\n"
+        '    expect(result.stdout).toContain("Error:");\n'
         "  });\n\n"
         '  it("returns exit code 2 for unknown positional commands", () => {\n'
         "    fc.assert(\n"
@@ -412,8 +441,13 @@ def render_ts_readme_md(
     *,
     profile: Profile = "lib",
     framework: WebFramework | None = None,
+    config: HypragentConfig | None = None,
 ) -> str:
-    """Render a concise, `rumdl`-clean starter `README.md` for TypeScript repos."""
+    """Render a concise, 80-col wrapped starter `README.md` for TypeScript repos."""
+    effective = config or HypragentConfig(
+        stacks=["typescript"],
+        web_framework=framework,
+    )
     if framework is not None:
         stack_label = (
             "React + TypeScript" if framework == "react" else "Svelte 5 + TypeScript"
@@ -429,10 +463,14 @@ def render_ts_readme_md(
         stack_label = "TypeScript"
         run_hint = "pnpm test"
 
+    verify_cmds = "\n".join(
+        format_step_command(step, hypragent_prefix="hypragent")
+        for step in stage1_steps(effective, include_sync=False)
+    )
     return (
         f"# {project_name}\n\n"
-        f"Bootstrapped with `hypragent` using strict, cozy {stack_label} defaults "
-        "consolidated in `package.json`, `tsconfig.json`, and `vite.config.ts`.\n\n"
+        f"Bootstrapped with `hypragent` using strict {stack_label} defaults in\n"
+        "`package.json`, `tsconfig.json`, and `vite.config.ts`.\n\n"
         "## Quickstart\n\n"
         "```bash\n"
         "pnpm install\n"
@@ -440,13 +478,7 @@ def render_ts_readme_md(
         "```\n\n"
         "## Verification\n\n"
         "```bash\n"
-        "pnpm run fmt:check\n"
-        "pnpm run lint\n"
-        "pnpm run check\n"
-        "pnpm run deadcode\n"
-        "pnpm test\n"
-        "pnpm run build\n"
-        "pnpm run md:check\n"
+        f"{verify_cmds}\n"
         "```\n"
     )
 
@@ -457,22 +489,22 @@ def render_ts_agents_md(
     profile: Profile = "lib",
     framework: WebFramework | None = None,
 ) -> str:
-    """Render a lean, high-signal starter `AGENTS.md` for TypeScript repos."""
+    """Render a lean, 80-col wrapped starter `AGENTS.md` for TypeScript repos."""
     layout_lines: list[str] = []
     if framework == "react":
         layout_lines.extend(
             [
                 "- `src/main.tsx` & `src/App.tsx` — Thin React 19 UI shell.",
-                "- `src/lib/state.ts` — Pure TypeScript logic core (zero DOM imports).",
-                "- `src/styles/tokens.css` — Minimal design tokens and base reset.",
+                "- `src/lib/state.ts` — Pure TypeScript logic core (no DOM).",
+                "- `src/styles/tokens.css` — Minimal design tokens and reset.",
             ]
         )
     elif framework == "svelte":
         layout_lines.extend(
             [
-                "- `src/main.ts` & `src/App.svelte` — Thin Svelte 5 runes UI shell.",
-                "- `src/lib/state.ts` — Pure TypeScript logic core (zero DOM imports).",
-                "- `src/styles/tokens.css` — Minimal design tokens and base reset.",
+                "- `src/main.ts` & `src/App.svelte` — Thin Svelte 5 UI shell.",
+                "- `src/lib/state.ts` — Pure TypeScript logic core (no DOM).",
+                "- `src/styles/tokens.css` — Minimal design tokens and reset.",
                 "- `svelte.config.js` — Svelte preprocessor configuration.",
             ]
         )
@@ -495,22 +527,13 @@ def render_ts_agents_md(
 
     layout_lines.extend(
         [
-            "- `src/**/*.test.ts` — Fast behavioral and `fast-check` property tests.",
-            (
-                "- `package.json` — Scripts, dependencies, inline `knip` and "
-                "`hypragent` config."
-            ),
+            "- `src/**/*.test.ts` — Behavioral and `fast-check` property tests.",
+            "- `package.json` — Scripts, deps, `knip`, and `hypragent` config.",
             "- `tsconfig.json` — Strict TypeScript compiler settings.",
             "- `vite.config.ts` — Unified Vite + Vitest configuration.",
-            (
-                "- `.githooks/` — Managed Conventional Commits wrappers "
-                "(`hypragent hooks sync`)."
-            ),
-            (
-                "- `Makefile` — Shortcuts (`make sync`, `make hooks`, "
-                "`make fmt`, `make check`, `make check-commits`)."
-            ),
-            "- `.vscode/` — Workspace editor parity synced with `package.json`.",
+            "- `.githooks/` — Managed Conventional Commits wrappers.",
+            "- `Makefile` — Setup, format, check, and commit shortcuts.",
+            "- `.vscode/` — Editor parity synced with `package.json`.",
         ]
     )
     layout_block = "\n".join(layout_lines)
@@ -520,19 +543,18 @@ def render_ts_agents_md(
         "## Orientation\n\n"
         f"{layout_block}\n\n"
         "## Hard Invariants\n\n"
-        "1. **Strict TypeScript:** Keep `strict`, `noUncheckedIndexedAccess`, and "
-        "`verbatimModuleSyntax` enabled; avoid `any` and `@ts-ignore`.\n"
-        "2. **Boring, small modules:** Favor clarity, shallow nesting, and pure "
-        "logic modules over god-files.\n"
-        "3. **Consolidated config:** Keep scripts, `knip`, and `hypragent` in "
-        "`package.json`, Vitest in `vite.config.ts`, and `.vscode/` synced.\n"
-        "4. **Conventional Commits:** Follow Conventional Commits 1.0.0 (policy "
-        'configured under `"hypragent.commits"` in `package.json`), enforced via '
-        "`hypragent hooks sync` and `make check-commits`.\n"
-        "5. **Behavioral tests only:** Test observable behavior; never scrape `src/` "
-        "text, share cross-test imports, or synchronize with bare `sleep()`.\n"
-        "6. **Verify before finishing:** Run the commands below with zero warnings "
-        "or errors.\n\n"
+        "1. **Strict TypeScript:** Keep `strict`, `noUncheckedIndexedAccess`,\n"
+        "   and `verbatimModuleSyntax` enabled; avoid `any` and `@ts-ignore`.\n"
+        "2. **Boring, small modules:** Favor clarity, shallow nesting, and pure\n"
+        "   logic modules over god-files.\n"
+        "3. **Consolidated config:** Keep scripts, `knip`, and `hypragent` in\n"
+        "   `package.json`, Vitest in `vite.config.ts`, and `.vscode/` synced.\n"
+        "4. **Conventional Commits:** Follow Conventional Commits 1.0.0 (policy\n"
+        '   under `"hypragent.commits"` in `package.json`), enforced via\n'
+        "   `hypragent hooks sync` and `make check-commits`.\n"
+        "5. **Behavioral tests only:** Test observable behavior; never scrape\n"
+        "   `src/` text, share cross-test imports, or synchronize with sleep.\n"
+        "6. **Verify before finishing:** Run the commands below cleanly.\n\n"
         "## Verification\n\n"
         "```bash\n"
         "make check\n"
@@ -541,8 +563,18 @@ def render_ts_agents_md(
     )
 
 
-def render_ts_makefile(project_name: str) -> str:
+def render_ts_makefile(
+    project_name: str,
+    *,
+    config: HypragentConfig | None = None,
+) -> str:
     """Render a self-documenting `Makefile` for standalone TypeScript repos."""
+    effective = config or HypragentConfig(stacks=["typescript"])
+    check_lines = "\n".join(
+        f"\t{format_step_command(step, hypragent_prefix='$(HYPRAGENT)')}"
+        for step in stage1_steps(effective, include_sync=False)
+    )
+    check_lines = check_lines.replace("\tpnpm ", "\t$(PNPM) ")
     return (
         "SHELL := /usr/bin/env bash\n"
         ".DEFAULT_GOAL := help\n\n"
@@ -569,65 +601,10 @@ def render_ts_makefile(project_name: str) -> str:
         "\t$(PNPM) run fmt\n"
         "\t$(PNPM) run md:fmt\n\n"
         'test: ## Run Vitest suite (override via VITEST_ARGS="-t ...")\n'
-        "\t$(PNPM) test -- $(VITEST_ARGS)\n\n"
+        "\t$(PNPM) test $(VITEST_ARGS)\n\n"
         "check-commits: ## Validate commits since merge-base with target branch\n"
         "\t$(HYPRAGENT) commits check --range "
         '$(if $(COMMIT_BASE),--base "$(COMMIT_BASE)")\n\n'
         "check: ## Run full Stage 1 verification gate\n"
-        "\t$(PNPM) run fmt:check\n"
-        "\t$(PNPM) run lint\n"
-        "\t$(PNPM) run check\n"
-        "\t$(PNPM) run deadcode\n"
-        "\t$(PNPM) test\n"
-        "\t$(PNPM) run build\n"
-        "\t$(PNPM) run md:check\n"
-        "\tgit diff --check\n"
-    )
-
-
-def render_ts_ci_workflow() -> str:
-    """Render a fast GitHub Actions Stage 1 workflow for standalone TypeScript repos."""
-    return (
-        "name: CI\n\n"
-        "on:\n"
-        "  push:\n"
-        "    branches: [main]\n"
-        "  pull_request:\n\n"
-        "concurrency:\n"
-        "  group: ${{ github.workflow }}-${{ github.ref }}\n"
-        "  cancel-in-progress: true\n\n"
-        "jobs:\n"
-        "  verify:\n"
-        "    runs-on: ubuntu-latest\n"
-        "    steps:\n"
-        "      - uses: actions/checkout@v4\n"
-        "        with:\n"
-        "          fetch-depth: 0\n\n"
-        "      - name: Install pnpm\n"
-        "        uses: pnpm/action-setup@v4\n\n"
-        "      - name: Setup Node.js\n"
-        "        uses: actions/setup-node@v4\n"
-        "        with:\n"
-        "          node-version: '22'\n"
-        "          cache: 'pnpm'\n\n"
-        "      - name: Install dependencies\n"
-        "        run: pnpm install --frozen-lockfile\n\n"
-        "      - name: Run static checks and tests\n"
-        "        run: |\n"
-        "          pnpm run fmt:check\n"
-        "          pnpm run lint\n"
-        "          pnpm run check\n"
-        "          pnpm run deadcode\n"
-        "          pnpm test\n"
-        "          pnpm run build\n"
-        "          pnpm run md:check\n"
-        "          git diff --check\n\n"
-        "      - name: Validate PR commits and title\n"
-        "        if: github.event_name == 'pull_request'\n"
-        "        env:\n"
-        "          PR_TITLE: ${{ github.event.pull_request.title }}\n"
-        "          BASE_REF: origin/${{ github.base_ref }}\n"
-        "        run: |\n"
-        '          uvx hypragent commits check --range --base "$BASE_REF"\n'
-        '          uvx hypragent commits check --message "$PR_TITLE"\n'
+        f"{check_lines}\n"
     )

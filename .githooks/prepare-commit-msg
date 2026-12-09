@@ -3,12 +3,19 @@
 set -eu
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 if [ -x "$repo_root/.venv/bin/hypragent" ]; then
-  exec "$repo_root/.venv/bin/hypragent" commits prepare "$1" "${2:-}" "${3:-}"
+  exec "$repo_root/.venv/bin/hypragent" commits prepare --path "$repo_root" "$1" "${2:-}" "${3:-}"
+fi
+if [ -x "$repo_root/.venv/Scripts/hypragent.exe" ]; then
+  exec "$repo_root/.venv/Scripts/hypragent.exe" commits prepare --path "$repo_root" "$1" "${2:-}" "${3:-}"
 fi
 if [ -f "$repo_root/uv.lock" ] && grep -Fq 'name = "hypragent"' "$repo_root/uv.lock"; then
-  exec uv run --quiet hypragent commits prepare "$1" "${2:-}" "${3:-}"
+  exec uv run --quiet hypragent commits prepare --path "$repo_root" "$1" "${2:-}" "${3:-}"
 fi
 if command -v hypragent >/dev/null 2>&1; then
-  exec hypragent commits prepare "$1" "${2:-}" "${3:-}"
+  exec hypragent commits prepare --path "$repo_root" "$1" "${2:-}" "${3:-}"
 fi
-exec uv run --quiet hypragent commits prepare "$1" "${2:-}" "${3:-}"
+if command -v uvx >/dev/null 2>&1; then
+  exec uvx --quiet hypragent commits prepare --path "$repo_root" "$1" "${2:-}" "${3:-}"
+fi
+  echo 'hypragent warning: hypragent not found; skipping prepare-commit-msg (install via `uv tool install hypragent`).' >&2
+  exit 0

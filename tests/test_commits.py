@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,10 +14,14 @@ from hypothesis import strategies as st
 from typer.testing import CliRunner
 
 from hypragent.cli import app
-from hypragent.commits import cleanup_git_message, validate_commit_message
+from hypragent.commits import (
+    cleanup_git_message,
+    rewrite_revert_message,
+    validate_commit_message,
+)
 from hypragent.config import CommitsConfig, HypragentConfig
 from hypragent.git_commits import check_git_range
-from hypragent.hooks import check_hooks, sync_hooks
+from hypragent.hooks import MANAGED_HOOK_MARKER, check_hooks, sync_hooks
 
 runner = CliRunner()
 
@@ -196,8 +201,71 @@ def test_cli_output_preserves_rule_ids_and_brackets_without_rich_stripping() -> 
 
 def test_autosquash_allowed_in_hook_but_rejected_in_ci_check() -> None:
     msg = "fixup! feat(cli): tighten option help"
-    assert validate_commit_message(msg, _DEFAULT_CFG, is_hook=True).ok
+    hook_res = validate_commit_message(msg, _DEFAULT_CFG, is_hook=True)
+    assert hook_res.ok
+    assert hook_res.skipped_reason is not None
     assert not validate_commit_message(msg, _DEFAULT_CFG, is_hook=False).ok
+
+
+def test_commit_signoff_and_body_prose_breaking_change_pass() -> None:
+    # `git commit -s` puts Signed-off-by in a trailing paragraph after BREAKING CHANGE.
+    signed = (
+        "feat(api): drop legacy endpoint\n\n"
+        "Remove the deprecated v1 endpoint.\n\n"
+        "BREAKING CHANGE: v1 endpoint removed\n\n"
+        "Signed-off-by: Alice <alice@example.com>\n"
+    )
+    assert validate_commit_message(signed, _DEFAULT_CFG).ok
+
+    # Ordinary body prose starting with `Breaking change:` is not a footer.
+    prose = (
+        "docs(api): clarify upgrade notes\n\n"
+        "Breaking change: none in this release.\n\n"
+        "See migration guide for details.\n"
+    )
+    assert validate_commit_message(prose, _DEFAULT_CFG).ok
+
+
+def test_revert_rewriter_handles_reapply_sha256_multiline_and_dots() -> None:
+    sha64 = "a" * 64
+    reapply = f'Reapply "feat: add feature"\n\nThis reverts commit {sha64}.\n'
+    rewritten_reapply = rewrite_revert_message(reapply, max_header_length=100)
+    assert rewritten_reapply == f"revert: reapply feat: add feature\n\nRefs: {sha64}\n"
+    assert validate_commit_message(rewritten_reapply, _DEFAULT_CFG).ok
+
+    # Multi-paragraph body with quotes must not be swallowed into subject.
+    multi = (
+        'Revert "feat: foo"\n\n'
+        "This reverts commit 1234567.\n\n"
+        'Context mentioning "bar" stays in tail.\n'
+    )
+    rewritten_multi = rewrite_revert_message(multi, max_header_length=100)
+    assert rewritten_multi is not None
+    assert rewritten_multi.startswith("revert: feat: foo\n\nRefs: 1234567\n")
+
+    # Period-only subject never rewrites to an invalid trailing-period header.
+    dots = 'Revert "..."\n\nThis reverts commit 1234567.\n'
+    rewritten_dots = rewrite_revert_message(dots, max_header_length=100)
+    assert rewritten_dots is not None
+    assert validate_commit_message(rewritten_dots, _DEFAULT_CFG).ok
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    subject=st.text(
+        alphabet=st.characters(
+            whitelist_categories=("Ll", "Lu", "Nd"), whitelist_characters=" .:-_/"
+        ),
+        min_size=1,
+        max_size=120,
+    ).filter(lambda s: s.strip() != "")
+)
+def test_rewrite_revert_message_always_produces_valid_commit(subject: str) -> None:
+    raw = f'Revert "{subject}"\n\nThis reverts commit {"b" * 40}.\n'
+    rewritten = rewrite_revert_message(raw, max_header_length=100)
+    assert rewritten is not None
+    check = validate_commit_message(rewritten, _DEFAULT_CFG)
+    assert check.ok, f"Invalid rewrite {rewritten!r}: {check.violations}"
 
 
 _VALID_TYPES = st.sampled_from(_DEFAULT_CFG.allowed_types or ["feat", "fix"])
@@ -320,11 +388,25 @@ def _git(
     )
 
 
+def _install_hermetic_hypragent_shim(repo: Path) -> None:
+    """Install a local `.venv/bin/hypragent` shim so hooks run without PATH."""
+    venv_bin = repo / ".venv" / "bin"
+    venv_bin.mkdir(parents=True, exist_ok=True)
+    shim = venv_bin / "hypragent"
+    shim.write_text(
+        "#!/usr/bin/env sh\n"
+        f'exec "{sys.executable}" -c "from hypragent.cli import app; app()" "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+
+
 def _init_git_repo(repo: Path) -> None:
     repo.mkdir(parents=True, exist_ok=True)
     assert _git(repo, "init", "-b", "main").returncode == 0
     assert _git(repo, "config", "user.name", "Test User").returncode == 0
     assert _git(repo, "config", "user.email", "test@example.com").returncode == 0
+    _install_hermetic_hypragent_shim(repo)
     sync_hooks(repo, HypragentConfig(), activate=True)
 
 
@@ -340,6 +422,10 @@ def test_real_git_hooks_handle_verbose_custom_comment_and_merge(
     assert _git(repo, "add", "a.txt").returncode == 0
     bad_merge_subject = _git(repo, "commit", "-m", "Merge the cache layers")
     assert bad_merge_subject.returncode != 0
+
+    # Non-interactive `-m` keeps leading `#` lines in git, so hook must reject too.
+    leading_hash = _git(repo, "commit", "-m", "# leading comment\n\nfeat: hidden")
+    assert leading_hash.returncode != 0
 
     # 2. git commit -v with custom commentChar ';' and full diff below scissors passes.
     editor = tmp_path / "editor.sh"
@@ -468,7 +554,11 @@ def test_hooks_sync_and_check_detect_content_and_permission_drift(
     perm_issues = check_hooks(tmp_path, cfg)
     assert any("not executable" in issue for issue in perm_issues)
 
-    commit_hook.write_text("#!/usr/bin/env sh\necho tampered\n", encoding="utf-8")
+    # Tampered managed hook reports drift and is healed by `hooks sync`.
+    commit_hook.write_text(
+        f"#!/usr/bin/env sh\n{MANAGED_HOOK_MARKER}\necho tampered\n",
+        encoding="utf-8",
+    )
     commit_hook.chmod(stat.S_IRWXU)
     content_issues = check_hooks(tmp_path, cfg)
     assert any("drifted" in issue for issue in content_issues)
@@ -479,6 +569,46 @@ def test_hooks_sync_and_check_detect_content_and_permission_drift(
     assert res_sync.exit_code == 0
     assert runner.invoke(app, ["hooks", "check", str(tmp_path)]).exit_code == 0
 
+    # Unmanaged custom hook is protected unless `--force` is passed.
+    custom_text = "#!/usr/bin/env sh\necho custom hook\n"
+    commit_hook.write_text(custom_text, encoding="utf-8")
+    commit_hook.chmod(0o755)
+    conflict = runner.invoke(app, ["hooks", "sync", str(tmp_path), "--no-activate"])
+    assert conflict.exit_code == 1
+    assert commit_hook.read_text(encoding="utf-8") == custom_text
+    forced = runner.invoke(
+        app, ["hooks", "sync", str(tmp_path), "--no-activate", "--force"]
+    )
+    assert forced.exit_code == 0
+    assert check_hooks(tmp_path, cfg) == []
+
+    # Disabling `rewrite_revert_hook` removes stale managed prepare-commit-msg.
+    no_revert_cfg = HypragentConfig(commits=CommitsConfig(rewrite_revert_hook=False))
+    assert any("stale" in issue for issue in check_hooks(tmp_path, no_revert_cfg))
+    sync_hooks(tmp_path, no_revert_cfg, activate=False)
+    assert not (tmp_path / ".githooks" / "prepare-commit-msg").exists()
+
+
+def test_commits_cli_rejects_option_injection_and_invalid_flag_combos(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "flags-repo"
+    _init_git_repo(repo)
+    assert runner.invoke(app, ["commits", "check", str(repo), "--hook"]).exit_code == 2
+    assert (
+        runner.invoke(
+            app,
+            ["commits", "check", str(repo), "--base", "main", "--rev-range", "A..B"],
+        ).exit_code
+        == 2
+    )
+    assert (
+        runner.invoke(
+            app, ["commits", "check", str(repo), "--rev-range", "--all"]
+        ).exit_code
+        == 2
+    )
+
 
 def test_hook_wrapper_prefers_project_venv_over_global_path(tmp_path: Path) -> None:
     repo = tmp_path / "locked-repo"
@@ -486,7 +616,7 @@ def test_hook_wrapper_prefers_project_venv_over_global_path(tmp_path: Path) -> N
     marker = tmp_path / "invoked.txt"
 
     venv_bin = repo / ".venv" / "bin"
-    venv_bin.mkdir(parents=True)
+    venv_bin.mkdir(parents=True, exist_ok=True)
     local_bin = venv_bin / "hypragent"
     local_bin.write_text(
         f"#!/usr/bin/env sh\necho 'local-venv' > {marker}\n",

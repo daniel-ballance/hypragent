@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -44,7 +45,7 @@ def _git_stdout(repo_root: Path, *args: str) -> str | None:
     )
     if proc.returncode != 0:
         return None
-    return proc.stdout.strip()
+    return proc.stdout.rstrip("\r\n")
 
 
 def resolve_git_comment_prefix(repo_root: Path) -> str:
@@ -67,6 +68,12 @@ def resolve_git_cleanup_mode(repo_root: Path) -> CleanupMode:
         return "whitespace"
     if cleanup == "scissors":
         return "scissors"
+    if cleanup == "strip":
+        return "strip"
+    # Git sets GIT_EDITOR=: when no editor runs (`-m`, `-F`, `--no-edit`), where
+    # default cleanup is `whitespace` (keeping `#` lines) rather than `strip`.
+    if os.environ.get("GIT_EDITOR") == ":":
+        return "whitespace"
     return "strip"
 
 
@@ -81,15 +88,19 @@ def prepare_commit_msg_file(
     msg_file: Path,
     repo_root: Path,
     config: CommitsConfig,
+    *,
+    source: str = "",
 ) -> bool:
     """Rewrite default `git revert` messages in `prepare-commit-msg` hook."""
     if not config.rewrite_revert_hook:
+        return False
+    if source in {"merge", "squash", "commit"}:
         return False
     raw = msg_file.read_text(encoding="utf-8")
     parts = extract_revert_parts(raw)
     if parts is None:
         return False
-    _, sha, _ = parts
+    _, sha, _, _ = parts
     full_sha = _git_stdout(
         repo_root, "rev-parse", "--verify", "-q", f"{sha}^{{commit}}"
     )
@@ -106,11 +117,28 @@ def prepare_commit_msg_file(
     return True
 
 
+def _validate_git_ref_token(value: str, flag_name: str) -> str:
+    if value.startswith("-"):
+        raise ValueError(f"Invalid {flag_name} `{value}`: must not start with `-`.")
+    return value
+
+
 def _resolve_base_ref(repo_root: Path, explicit_base: str | None) -> str:
     if explicit_base is not None and explicit_base != "":
-        if _git_stdout(repo_root, "rev-parse", "--verify", "-q", explicit_base) is None:
-            raise ValueError(f"Base ref `{explicit_base}` does not exist in git.")
-        return explicit_base
+        safe_base = _validate_git_ref_token(explicit_base, "`--base`")
+        if (
+            _git_stdout(
+                repo_root,
+                "rev-parse",
+                "--verify",
+                "-q",
+                "--end-of-options",
+                safe_base,
+            )
+            is None
+        ):
+            raise ValueError(f"Base ref `{safe_base}` does not exist in git.")
+        return safe_base
 
     origin_head = _git_stdout(
         repo_root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"
@@ -140,10 +168,12 @@ def check_git_range(
 ) -> RangeCheckResult:
     """Validate non-merge commits since merge-base with target branch."""
     if rev_range is not None and rev_range != "":
-        resolved_range = rev_range
+        resolved_range = _validate_git_ref_token(rev_range, "`--rev-range`")
     else:
         target_base = _resolve_base_ref(repo_root, base)
-        merge_base = _git_stdout(repo_root, "merge-base", target_base, "HEAD")
+        merge_base = _git_stdout(
+            repo_root, "merge-base", "--end-of-options", target_base, "HEAD"
+        )
         if merge_base is None:
             raise ValueError(
                 f"Cannot compute merge-base between `{target_base}` and `HEAD`."
@@ -151,7 +181,16 @@ def check_git_range(
         resolved_range = f"{merge_base}..HEAD"
 
     proc = subprocess.run(
-        ["git", "rev-list", "--no-merges", resolved_range],
+        [
+            "git",
+            "log",
+            "--no-merges",
+            "-z",
+            "--format=%H%x1f%B",
+            "--end-of-options",
+            resolved_range,
+            "--",
+        ],
         cwd=repo_root,
         text=True,
         capture_output=True,
@@ -162,24 +201,21 @@ def check_git_range(
             f"Invalid git revision range `{resolved_range}`: {proc.stderr.strip()}"
         )
 
-    shas = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
     reports: list[RangeCommitReport] = []
-    for sha in shas:
-        msg_proc = subprocess.run(
-            ["git", "show", "-s", "--format=%B", sha],
-            cwd=repo_root,
-            text=True,
-            capture_output=True,
-            check=True,
-        )
+    for record in proc.stdout.split("\x00"):
+        if not record:
+            continue
+        sha, sep, message = record.partition("\x1f")
+        if not sep:
+            continue
         result = validate_commit_message(
-            msg_proc.stdout,
+            message,
             config,
             is_hook=False,
             is_merge=False,
             strip_comments=False,
         )
-        reports.append(RangeCommitReport(sha=sha, result=result))
+        reports.append(RangeCommitReport(sha=sha.strip(), result=result))
 
     all_ok = all(report.result.ok for report in reports)
     return RangeCheckResult(

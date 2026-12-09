@@ -81,8 +81,20 @@ style = "ordered"
 known_first_party = ["hypragent"]
 
 [tool.vulture]
-min_confidence = 80
-paths = ["src"]
+min_confidence = 60
+paths = ["src", "tests"]
+ignore_decorators = [
+    "@*.command",
+    "@*.callback",
+    "@*.get",
+    "@*.post",
+    "@*.put",
+    "@*.delete",
+    "@*.patch",
+    "@field_validator",
+    "@model_validator",
+]
+ignore_names = ["cls", "model_config", "test_*"]
 
 [tool.hypragent]
 stacks = ["python"]

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from hypragent.fs import read_json_object
 
 Stack = Literal["python", "rust-pyo3", "typescript", "typescript-web"]
 WebFramework = Literal["react", "svelte"]
@@ -18,6 +19,20 @@ Profile = Literal["lib", "cli", "api"]
 def has_typescript_stack(stacks: Sequence[Stack]) -> bool:
     """Return True if TypeScript (pure or web) is enabled in `stacks`."""
     return "typescript" in stacks or "typescript-web" in stacks
+
+
+def detect_web_framework(package_data: dict[str, object]) -> WebFramework | None:
+    """Infer an optional UI framework from `package.json` dependencies."""
+    deps: set[str] = set()
+    for section in ("dependencies", "devDependencies"):
+        table = package_data.get(section)
+        if isinstance(table, dict):
+            deps.update(str(k) for k in table)
+    if "svelte" in deps:
+        return "svelte"
+    if "react" in deps:
+        return "react"
+    return None
 
 
 def default_stacks() -> list[Stack]:
@@ -72,6 +87,27 @@ class CommitsConfig(BaseModel):
     allow_autosquash_in_hook: bool = True
     rewrite_revert_hook: bool = True
 
+    @field_validator("allowed_types")
+    @classmethod
+    def _validate_allowed_types(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and len(value) == 0:
+            raise ValueError("`allowed_types` must be non-empty or omitted/null.")
+        return value
+
+    @field_validator("max_header_length")
+    @classmethod
+    def _validate_max_header(cls, value: int | None) -> int | None:
+        if value is not None and value < 10:
+            raise ValueError("`max_header_length` must be at least 10 (or null).")
+        return value
+
+    @field_validator("max_line_length")
+    @classmethod
+    def _validate_max_line(cls, value: int | None) -> int | None:
+        if value is not None and value < 20:
+            raise ValueError("`max_line_length` must be at least 20 (or null).")
+        return value
+
 
 class PackageIndexConfig(BaseModel):
     """Generic custom Python package index written to `[[tool.uv.index]]`."""
@@ -83,6 +119,76 @@ class PackageIndexConfig(BaseModel):
     default: bool = True
 
 
+class ForbidImportRule(BaseModel):
+    """One architectural import-boundary rule checked by `hypragent hygiene`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(alias="from")
+    forbid: list[str]
+
+    @field_validator("forbid")
+    @classmethod
+    def _validate_forbid(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("`forbid` must list at least one module or prefix.")
+        return value
+
+
+class CapsConfig(BaseModel):
+    """Size and complexity caps enforced by `hypragent hygiene`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    file_loc: int = 650
+    svelte_file_loc: int = 700
+    test_file_loc: int = 750
+    function_loc: int = 120
+    nesting: int = 6
+    private_imports: int = 0
+
+    @field_validator("file_loc", "svelte_file_loc", "test_file_loc", "function_loc")
+    @classmethod
+    def _positive_cap(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("Size caps must be positive integers.")
+        return value
+
+    @field_validator("nesting")
+    @classmethod
+    def _positive_nesting(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("`nesting` cap must be at least 1.")
+        return value
+
+    @field_validator("private_imports")
+    @classmethod
+    def _non_negative_private(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("`private_imports` cap must be >= 0.")
+        return value
+
+
+class BoundariesConfig(BaseModel):
+    """Import-boundary and test-hygiene settings for `hypragent hygiene`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    forbid_imports: list[ForbidImportRule] = Field(default_factory=list)
+    forbid_source_scraping: bool = True
+    forbid_cross_test_imports: bool = True
+
+
+class ShimsConfig(BaseModel):
+    """Quarantine and tagging settings for `hypragent shims`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    quarantine_dirs: list[str] = Field(default_factory=lambda: ["_shims"])
+    require_remove_when: bool = True
+    require_tag_on_setattr: bool = True
+
+
 class HypragentConfig(BaseModel):
     """Top-level `hypragent` config loaded from `pyproject.toml` or `package.json`."""
 
@@ -91,77 +197,122 @@ class HypragentConfig(BaseModel):
     stacks: list[Stack] = Field(default_factory=default_stacks)
     web_framework: WebFramework | None = None
     web_dir: str = "."
+    ratchet_file: str = ".hypragent/ratchet.json"
     index: PackageIndexConfig | None = None
     vscode: VSCodeConfig = Field(default_factory=VSCodeConfig)
     commits: CommitsConfig = Field(default_factory=CommitsConfig)
+    caps: CapsConfig = Field(default_factory=CapsConfig)
+    boundaries: BoundariesConfig = Field(default_factory=BoundariesConfig)
+    shims: ShimsConfig = Field(default_factory=ShimsConfig)
 
+    @field_validator("stacks")
+    @classmethod
+    def _validate_stacks(cls, value: list[Stack]) -> list[Stack]:
+        if not value:
+            raise ValueError("`stacks` must contain at least one stack.")
+        deduped: list[Stack] = []
+        for item in value:
+            if item not in deduped:
+                deduped.append(item)
+        return deduped
 
-def _infer_package_json_defaults(parsed: dict[str, object]) -> HypragentConfig:
-    deps: set[str] = set()
-    for section in ("dependencies", "devDependencies"):
-        table = parsed.get(section)
-        if isinstance(table, dict):
-            deps.update(str(k) for k in table)
-    framework: WebFramework | None = None
-    if "svelte" in deps:
-        framework = "svelte"
-    elif "react" in deps:
-        framework = "react"
-    return HypragentConfig(stacks=["typescript"], web_framework=framework)
+    @field_validator("web_dir")
+    @classmethod
+    def _validate_web_dir(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or cleaned == ".":
+            return "."
+        path = Path(cleaned)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError(
+                f"`web_dir` must be a relative path inside the repository: {value!r}."
+            )
+        normalized = path.as_posix().lstrip("./")
+        return normalized or "."
 
 
 def _load_package_json_config(package_json: Path) -> HypragentConfig:
-    try:
-        loaded: object = json.loads(package_json.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"Failed to read {package_json}: {exc}") from exc
-    if not isinstance(loaded, dict):
-        raise ValueError(f"Expected JSON object in {package_json}.")
-
+    loaded = read_json_object(package_json)
+    inferred_framework = detect_web_framework(loaded)
     raw_config = loaded.get("hypragent")
     if raw_config is None:
-        return _infer_package_json_defaults(loaded)
+        return HypragentConfig(stacks=["typescript"], web_framework=inferred_framework)
     if not isinstance(raw_config, dict):
         raise ValueError(f'`"hypragent"` in {package_json} must be a JSON object.')
 
     merged = dict(raw_config)
     merged.setdefault("stacks", ["typescript"])
+    if "web_framework" not in merged and inferred_framework is not None:
+        merged["web_framework"] = inferred_framework
     try:
         return HypragentConfig.model_validate(merged)
     except ValidationError as exc:
         raise ValueError(f'Invalid `"hypragent"` in {package_json}:\n{exc}') from exc
 
 
-def load_config(project_root: Path) -> HypragentConfig:
+def parse_pyproject_config(raw_toml: str, label: str) -> HypragentConfig:
+    """Parse `[tool.hypragent]` directly from a TOML string."""
+    try:
+        parsed = tomllib.loads(raw_toml)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"Failed to read {label}: {exc}") from exc
+
+    tool_section = parsed.get("tool")
+    if not isinstance(tool_section, dict):
+        return HypragentConfig()
+    raw_config = tool_section.get("hypragent")
+    if raw_config is None:
+        return HypragentConfig()
+    if not isinstance(raw_config, dict):
+        raise ValueError(f"[tool.hypragent] in {label} must be a TOML table.")
+    try:
+        return HypragentConfig.model_validate(raw_config)
+    except ValidationError as exc:
+        raise ValueError(f"Invalid [tool.hypragent] in {label}:\n{exc}") from exc
+
+
+def resolve_project_root(start: Path) -> Path:
+    """Walk upward from `start` to find `pyproject.toml`, `package.json`, or `.git`."""
+    current = start.resolve()
+    if current.is_file():
+        current = current.parent
+    fallback = current
+    for candidate in (current, *current.parents):
+        if (candidate / "pyproject.toml").is_file() or (
+            candidate / "package.json"
+        ).is_file():
+            return candidate
+        if (candidate / ".git").exists():
+            return candidate
+    return fallback
+
+
+def load_config(
+    project_root: Path,
+    *,
+    prefer_package_json: bool = False,
+) -> HypragentConfig:
     """Load `hypragent` config from `pyproject.toml`, or `package.json` if TS-only."""
-    pyproject_path = project_root / "pyproject.toml"
+    root = project_root.resolve()
+    pyproject_path = root / "pyproject.toml"
+    package_json = root / "package.json"
+
+    if prefer_package_json and package_json.is_file():
+        return _load_package_json_config(package_json)
+
     if pyproject_path.is_file():
         try:
-            parsed = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raw_toml = pyproject_path.read_text(encoding="utf-8")
+        except OSError as exc:
             raise ValueError(f"Failed to read {pyproject_path}: {exc}") from exc
+        return parse_pyproject_config(raw_toml, str(pyproject_path))
 
-        tool_section = parsed.get("tool")
-        if not isinstance(tool_section, dict):
-            return HypragentConfig()
-
-        raw_config = tool_section.get("hypragent")
-        if raw_config is None:
-            return HypragentConfig()
-        if not isinstance(raw_config, dict):
-            raise ValueError(
-                f"[tool.hypragent] in {pyproject_path} must be a TOML table."
-            )
-
-        try:
-            return HypragentConfig.model_validate(raw_config)
-        except ValidationError as exc:
-            raise ValueError(
-                f"Invalid [tool.hypragent] in {pyproject_path}:\n{exc}"
-            ) from exc
-
-    package_json = project_root / "package.json"
     if package_json.is_file():
         return _load_package_json_config(package_json)
+
+    # Walk upward if invoked inside a nested subdirectory (e.g. `src/`).
+    discovered = resolve_project_root(root)
+    if discovered != root:
+        return load_config(discovered, prefer_package_json=prefer_package_json)
 
     return HypragentConfig()

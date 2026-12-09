@@ -1,22 +1,39 @@
-"""Cozy, boring, lint-clean seed-once templates for `hypragent init`."""
+"""Cozy, boring, lint-clean seed-once templates for Python projects."""
 
 from __future__ import annotations
 
-from hypragent.config import Profile, Stack, has_typescript_stack
+from hypragent.config import HypragentConfig, Profile, Stack, has_typescript_stack
+from hypragent.steps import stage1_steps
+from hypragent.templates.ci import format_step_command
 
 
 def _future_header(future_annotations: bool) -> str:
     return "from __future__ import annotations\n\n" if future_annotations else ""
 
 
+def _ruff_call_line(indent: str, lhs: str, func: str, arg_expr: str) -> str:
+    single = f"{indent}{lhs}{func}({arg_expr})\n"
+    if len(single.rstrip("\n")) <= 88:
+        return single
+    return f"{indent}{lhs}{func}(\n{indent}    {arg_expr}\n{indent})\n"
+
+
+def _ruff_from_import(module: str, symbol: str) -> str:
+    single = f"from {module} import {symbol}\n"
+    if len(single.rstrip("\n")) <= 88:
+        return single
+    return f"from {module} import (\n    {symbol},\n)\n"
+
+
 def render_gitignore(stacks: list[Stack]) -> str:
-    """Render a minimal `.gitignore` covering Python and any opted-in stacks."""
+    """Render a minimal `.gitignore` covering Python, `.env`, and opted-in stacks."""
     lines = [
         "# Python & tooling caches",
         "__pycache__/",
         "*.py[cod]",
         "*.egg-info/",
         ".venv/",
+        ".env",
         ".pytest_cache/",
         ".ruff_cache/",
         ".rumdl_cache/",
@@ -37,8 +54,13 @@ def render_readme_md(
     profile: Profile,
     *,
     web_dir: str | None = None,
+    config: HypragentConfig | None = None,
 ) -> str:
     """Render a concise, `rumdl`-clean starter `README.md`."""
+    effective = config or HypragentConfig(
+        stacks=["python", "typescript"] if web_dir is not None else ["python"],
+        web_dir=web_dir or ".",
+    )
     run_hint = {
         "lib": (
             f'uv run python -c "import {package_name}; '
@@ -48,15 +70,9 @@ def render_readme_md(
         "api": f"uv run uvicorn {package_name}.api:app --reload",
     }[profile]
     web_sync = f"pnpm --dir {web_dir} install\n" if web_dir is not None else ""
-    web_verify = (
-        f"pnpm --dir {web_dir} run fmt:check\n"
-        f"pnpm --dir {web_dir} run lint\n"
-        f"pnpm --dir {web_dir} run check\n"
-        f"pnpm --dir {web_dir} run deadcode\n"
-        f"pnpm --dir {web_dir} test\n"
-        f"pnpm --dir {web_dir} run build\n"
-        if web_dir is not None
-        else ""
+    verify_cmds = "\n".join(
+        format_step_command(step, hypragent_prefix="hypragent")
+        for step in stage1_steps(effective, include_sync=False)
     )
     return (
         f"# {project_name}\n\n"
@@ -70,14 +86,7 @@ def render_readme_md(
         "```\n\n"
         "## Verification\n\n"
         "```bash\n"
-        "uv run ruff format --check .\n"
-        "uv run ruff check .\n"
-        "uv run ty check\n"
-        "uv run deptry src\n"
-        "uv run vulture\n"
-        "uv run rumdl check .\n"
-        "uv run pytest\n"
-        f"{web_verify}"
+        f"{verify_cmds}\n"
         "```\n"
     )
 
@@ -158,20 +167,27 @@ def render_agents_md(
     )
 
 
-def render_makefile(project_name: str, *, web_dir: str | None = None) -> str:
-    """Render a self-documenting `Makefile` delegating hooks and commits to CLI."""
+def render_makefile(
+    project_name: str,
+    *,
+    web_dir: str | None = None,
+    config: HypragentConfig | None = None,
+) -> str:
+    """Render a self-documenting `Makefile` from the Stage 1 step registry."""
+    effective = config or HypragentConfig(
+        stacks=["python", "typescript"] if web_dir is not None else ["python"],
+        web_dir=web_dir or ".",
+    )
     pnpm_var = "PNPM ?= pnpm\n" if web_dir is not None else ""
     web_sync = f"\t$(PNPM) --dir {web_dir} install\n" if web_dir is not None else ""
     web_fmt = f"\t$(PNPM) --dir {web_dir} run fmt\n" if web_dir is not None else ""
-    web_check = (
-        f"\t$(PNPM) --dir {web_dir} run fmt:check\n"
-        f"\t$(PNPM) --dir {web_dir} run lint\n"
-        f"\t$(PNPM) --dir {web_dir} run check\n"
-        f"\t$(PNPM) --dir {web_dir} run deadcode\n"
-        f"\t$(PNPM) --dir {web_dir} test\n"
-        f"\t$(PNPM) --dir {web_dir} run build\n"
-        if web_dir is not None
-        else ""
+    web_test = f"\t$(PNPM) --dir {web_dir} test\n" if web_dir is not None else ""
+    check_lines = "\n".join(
+        f"\t{format_step_command(step, hypragent_prefix='$(HYPRAGENT)')}"
+        for step in stage1_steps(effective, include_sync=False)
+    )
+    check_lines = check_lines.replace("\tuv ", "\t$(UV) ").replace(
+        "\tpnpm ", "\t$(PNPM) "
     )
     return (
         "SHELL := /usr/bin/env bash\n"
@@ -202,93 +218,14 @@ def render_makefile(project_name: str, *, web_dir: str | None = None) -> str:
         "\t$(UV) run ruff check --fix .\n"
         f"{web_fmt}"
         "\t$(UV) run rumdl fmt .\n\n"
-        'test: ## Run pytest suite (override via PYTEST_ARGS="-k ...")\n'
-        "\t$(UV) run pytest $(PYTEST_ARGS)\n\n"
+        'test: ## Run test suite (override via PYTEST_ARGS="-k ...")\n'
+        "\t$(UV) run pytest $(PYTEST_ARGS)\n"
+        f"{web_test}\n"
         "check-commits: ## Validate commits since merge-base with target branch\n"
         "\t$(HYPRAGENT) commits check --range "
         '$(if $(COMMIT_BASE),--base "$(COMMIT_BASE)")\n\n'
         "check: ## Run full Stage 1 verification gate\n"
-        "\t$(UV) run ruff format --check .\n"
-        "\t$(UV) run ruff check .\n"
-        "\t$(UV) run ty check\n"
-        "\t$(UV) run deptry src\n"
-        "\t$(UV) run vulture\n"
-        "\t$(UV) run rumdl check .\n"
-        "\t$(UV) run pytest\n"
-        f"{web_check}"
-        "\tgit diff --check\n"
-    )
-
-
-def render_ci_workflow(*, web_dir: str | None = None) -> str:
-    """Render a fast GitHub Actions Stage 1 verification workflow."""
-    web_setup = (
-        "\n"
-        "      - name: Install pnpm\n"
-        "        uses: pnpm/action-setup@v4\n\n"
-        "      - name: Setup Node.js\n"
-        "        uses: actions/setup-node@v4\n"
-        "        with:\n"
-        "          node-version: '22'\n"
-        "          cache: 'pnpm'\n"
-        f"          cache-dependency-path: {web_dir}/pnpm-lock.yaml\n\n"
-        "      - name: Install TypeScript dependencies\n"
-        f"        run: pnpm --dir {web_dir} install --frozen-lockfile\n"
-        if web_dir is not None
-        else ""
-    )
-    web_checks = (
-        f"          pnpm --dir {web_dir} run fmt:check\n"
-        f"          pnpm --dir {web_dir} run lint\n"
-        f"          pnpm --dir {web_dir} run check\n"
-        f"          pnpm --dir {web_dir} run deadcode\n"
-        f"          pnpm --dir {web_dir} test\n"
-        f"          pnpm --dir {web_dir} run build\n"
-        if web_dir is not None
-        else ""
-    )
-    return (
-        "name: CI\n\n"
-        "on:\n"
-        "  push:\n"
-        "    branches: [main]\n"
-        "  pull_request:\n\n"
-        "concurrency:\n"
-        "  group: ${{ github.workflow }}-${{ github.ref }}\n"
-        "  cancel-in-progress: true\n\n"
-        "jobs:\n"
-        "  verify:\n"
-        "    runs-on: ubuntu-latest\n"
-        "    steps:\n"
-        "      - uses: actions/checkout@v4\n"
-        "        with:\n"
-        "          fetch-depth: 0\n\n"
-        "      - name: Install uv\n"
-        "        uses: astral-sh/setup-uv@v5\n"
-        "        with:\n"
-        "          enable-cache: true\n\n"
-        "      - name: Sync environment\n"
-        "        run: uv sync\n"
-        f"{web_setup}\n"
-        "      - name: Run static checks and tests\n"
-        "        run: |\n"
-        "          uv run ruff format --check .\n"
-        "          uv run ruff check .\n"
-        "          uv run ty check\n"
-        "          uv run deptry src\n"
-        "          uv run vulture\n"
-        "          uv run rumdl check .\n"
-        "          uv run pytest\n"
-        f"{web_checks}"
-        "          git diff --check\n\n"
-        "      - name: Validate PR commits and title\n"
-        "        if: github.event_name == 'pull_request'\n"
-        "        env:\n"
-        "          PR_TITLE: ${{ github.event.pull_request.title }}\n"
-        "          BASE_REF: origin/${{ github.base_ref }}\n"
-        "        run: |\n"
-        '          uvx hypragent commits check --range --base "$BASE_REF"\n'
-        '          uvx hypragent commits check --message "$PR_TITLE"\n'
+        f"{check_lines}\n"
     )
 
 
@@ -313,9 +250,10 @@ def render_settings_module(
     future_annotations: bool = True,
 ) -> str:
     """Render a centralized `pydantic-settings` module."""
+    _ = project_name
     env_prefix = f"{package_name.upper()}_"
     return (
-        f'"""Centralized configuration for `{project_name}`."""\n\n'
+        '"""Centralized application configuration."""\n\n'
         f"{_future_header(future_annotations)}"
         "from pydantic_settings import BaseSettings, SettingsConfigDict\n\n\n"
         "class Settings(BaseSettings):\n"
@@ -339,12 +277,18 @@ def render_cli_module(
     future_annotations: bool = True,
 ) -> str:
     """Render a lean, strictly typed Typer + Rich CLI entrypoint."""
+    print_stmt = _ruff_call_line(
+        "    ",
+        "",
+        "console.print",
+        f'f"{project_name} {{__version__}}"',
+    )
     return (
-        f'"""Command-line interface for `{project_name}`."""\n\n'
+        '"""Command-line interface entrypoint."""\n\n'
         f"{_future_header(future_annotations)}"
         "import typer\n"
         "from rich.console import Console\n\n"
-        f"from {package_name} import __version__\n\n"
+        f"{_ruff_from_import(package_name, '__version__')}\n"
         "app = typer.Typer(\n"
         f'    name="{project_name}",\n'
         "    add_completion=False,\n"
@@ -353,11 +297,11 @@ def render_cli_module(
         "console = Console()\n\n\n"
         "@app.callback()\n"
         "def main() -> None:\n"
-        f'    """CLI entrypoint for `{project_name}`."""\n\n\n'
+        '    """Root CLI callback."""\n\n\n'
         "@app.command()\n"
         "def version() -> None:\n"
         '    """Print the installed package version."""\n'
-        f'    console.print(f"{project_name} {{__version__}}")\n'
+        f"{print_stmt}"
     )
 
 
@@ -367,11 +311,12 @@ def render_api_module(
     future_annotations: bool = True,
 ) -> str:
     """Render a cozy, strictly typed FastAPI starter app."""
+    app_stmt = _ruff_call_line("", "app = ", "FastAPI", f'title="{project_name}"')
     return (
-        f'"""HTTP API entrypoint for `{project_name}`."""\n\n'
+        '"""HTTP API entrypoint."""\n\n'
         f"{_future_header(future_annotations)}"
         "from fastapi import FastAPI\n\n"
-        f'app = FastAPI(title="{project_name}")\n\n\n'
+        f"{app_stmt}\n\n"
         '@app.get("/health")\n'
         "def health() -> dict[str, str]:\n"
         '    """Return liveness status."""\n'
@@ -386,37 +331,81 @@ def render_smoke_test(
     *,
     future_annotations: bool = True,
 ) -> str:
-    """Render one real behavioral smoke test for the chosen profile."""
+    """Render behavioral + Hypothesis property smoke tests for the chosen profile."""
     future = _future_header(future_annotations)
     if profile == "cli":
+        expected_line = f'    expected = f"{project_name} {{__version__}}"\n'
+        if len(expected_line.rstrip("\n")) > 88:
+            expected_line = (
+                f'    name = "{project_name}"\n'
+                '    expected = f"{name} {__version__}"\n'
+            )
         return (
             f"{future}"
+            "from hypothesis import given\n"
+            "from hypothesis import strategies as st\n"
             "from typer.testing import CliRunner\n\n"
-            f"from {package_name} import __version__\n"
-            f"from {package_name}.cli import app\n\n"
+            f"{_ruff_from_import(package_name, '__version__')}"
+            f"{_ruff_from_import(f'{package_name}.cli', 'app')}"
+            f"{_ruff_from_import(f'{package_name}.settings', 'load_settings')}\n"
             "runner = CliRunner()\n\n\n"
             "def test_cli_version_reports_package_version() -> None:\n"
             '    result = runner.invoke(app, ["version"])\n'
             "    assert result.exit_code == 0\n"
-            f'    assert "{project_name} " + __version__ in result.stdout\n'
+            f"{expected_line}"
+            "    assert expected in result.stdout\n"
+            "    assert load_settings().debug is False\n\n\n"
+            "@given(\n"
+            '    cmd=st.from_regex(r"[a-z]{3,12}", fullmatch=True).filter(\n'
+            '        lambda s: s != "version",\n'
+            "    )\n"
+            ")\n"
+            "def test_cli_rejects_unknown_subcommands(cmd: str) -> None:\n"
+            "    result = runner.invoke(app, [cmd])\n"
+            "    assert result.exit_code != 0\n"
         )
     if profile == "api":
         return (
             f"{future}"
-            "from fastapi.testclient import TestClient\n\n"
-            f"from {package_name}.api import app\n\n\n"
+            "from fastapi.testclient import TestClient\n"
+            "from hypothesis import given\n"
+            "from hypothesis import strategies as st\n\n"
+            f"{_ruff_from_import(f'{package_name}.api', 'app')}"
+            f"{_ruff_from_import(f'{package_name}.settings', 'load_settings')}\n"
+            "client = TestClient(app)\n\n\n"
             "def test_health_endpoint_returns_ok() -> None:\n"
-            "    client = TestClient(app)\n"
             '    response = client.get("/health")\n'
             "    assert response.status_code == 200\n"
             '    assert response.json() == {"status": "ok"}\n'
+            "    assert load_settings().debug is False\n\n\n"
+            "@given(\n"
+            '    slug=st.from_regex(r"[a-z0-9-]{1,20}", fullmatch=True).filter(\n'
+            '        lambda s: s != "health",\n'
+            "    )\n"
+            ")\n"
+            "def test_unknown_routes_return_404(slug: str) -> None:\n"
+            '    response = client.get(f"/{slug}")\n'
+            "    assert response.status_code == 404\n"
         )
+    meta_call = _ruff_call_line(
+        "    ",
+        "expected = ",
+        "importlib.metadata.version",
+        f'"{project_name}"',
+    )
     return (
         f"{future}"
-        f"import {package_name}\n\n\n"
-        "def test_package_exposes_version() -> None:\n"
-        f"    assert isinstance({package_name}.__version__, str)\n"
-        f"    assert {package_name}.__version__\n"
+        "import importlib.metadata\n\n"
+        "from hypothesis import given\n"
+        "from hypothesis import strategies as st\n\n"
+        f"{_ruff_from_import(package_name, '__version__')}\n\n"
+        "def test_package_version_matches_installed_metadata() -> None:\n"
+        f"{meta_call}"
+        "    assert __version__ == expected\n\n\n"
+        "@given(suffix=st.text(max_size=24))\n"
+        "def test_version_tag_preserves_prefix(suffix: str) -> None:\n"
+        '    tagged = f"{__version__}:{suffix}"\n'
+        "    assert tagged.startswith(__version__)\n"
     )
 
 
@@ -434,20 +423,6 @@ def render_startup_test(
     }
     mods = ", ".join(f'"{mod}"' for mod in forbidden[profile])
     future = _future_header(future_annotations)
-    one_line_cmd = (
-        f'    code = "import json, sys, {package_name}; '
-        'print(json.dumps(sorted(sys.modules)))"\n'
-    )
-    code_stmt = (
-        one_line_cmd
-        if len(one_line_cmd.rstrip("\n")) <= 88
-        else (
-            "    code = (\n"
-            f'        "import json, sys, {package_name}; "\n'
-            '        "print(json.dumps(sorted(sys.modules)))"\n'
-            "    )\n"
-        )
-    )
     return (
         '"""Deterministic `sys.modules` startup-budget test."""\n\n'
         f"{future}"
@@ -456,7 +431,12 @@ def render_startup_test(
         "import sys\n\n"
         f"_FORBIDDEN_ON_LEAF_IMPORT = ({mods})\n\n\n"
         "def test_leaf_package_import_stays_lazy() -> None:\n"
-        f"{code_stmt}"
+        f'    pkg = "{package_name}"\n'
+        "    code = (\n"
+        '        "import importlib, json, sys; "\n'
+        '        f"importlib.import_module({pkg!r}); "\n'
+        '        "print(json.dumps(sorted(sys.modules)))"\n'
+        "    )\n"
         "    proc = subprocess.run(\n"
         '        [sys.executable, "-c", code],\n'
         "        text=True,\n"

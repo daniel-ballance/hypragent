@@ -14,7 +14,8 @@ from typer.testing import CliRunner
 
 from hypragent.cli import app
 from hypragent.config import PackageIndexConfig, Profile, load_config
-from hypragent.init_project import InitOptions, init_project, merge_pyproject_toml
+from hypragent.init import InitOptions, init_project
+from hypragent.pyproject_merge import infer_python_minor, merge_pyproject_toml
 from hypragent.vscode import check_vscode
 
 runner = CliRunner()
@@ -222,7 +223,7 @@ def test_greenfield_cli_init_composes_with_uv_and_is_idempotent(tmp_path: Path) 
     parsed = tomllib.loads((target / "pyproject.toml").read_text(encoding="utf-8"))
     assert parsed["project"]["scripts"]["cool-cli"] == "cool_cli.cli:app"
     assert parsed["tool"]["deptry"]["known_first_party"] == ["cool_cli"]
-    assert parsed["tool"]["vulture"]["min_confidence"] == 80
+    assert parsed["tool"]["vulture"]["min_confidence"] == 60
     assert check_vscode(target, load_config(target)) == []
 
     # Running init again acts as a no-op brownfield check.
@@ -403,3 +404,119 @@ def test_python_314_templates_omit_future_annotations(tmp_path: Path) -> None:
     assert "from __future__ import annotations" in (
         py312 / "src/compat_cli/cli.py"
     ).read_text(encoding="utf-8")
+
+
+def test_init_preserves_preexisting_files_and_unmanaged_hooks_without_manifest(
+    tmp_path: Path,
+) -> None:
+    legacy = tmp_path / "legacy-pkg"
+    pkg_dir = legacy / "src" / "legacy_pkg"
+    pkg_dir.mkdir(parents=True)
+    orig_gitignore = b"# Custom user gitignore\nsecret.key\n"
+    orig_init = b'"""Hand-written init."""\nVALUE = 42\n'
+    orig_hook = b"#!/usr/bin/env sh\necho custom-hook\n"
+    (legacy / ".gitignore").write_bytes(orig_gitignore)
+    (pkg_dir / "__init__.py").write_bytes(orig_init)
+    hooks_dir = legacy / ".githooks"
+    hooks_dir.mkdir()
+    (hooks_dir / "commit-msg").write_bytes(orig_hook)
+    (hooks_dir / "commit-msg").chmod(0o755)
+
+    res = init_project(InitOptions(target_dir=legacy, profile="lib", verify=False))
+    assert (legacy / ".gitignore").read_bytes() == orig_gitignore
+    assert (pkg_dir / "__init__.py").read_bytes() == orig_init
+    assert (hooks_dir / "commit-msg").read_bytes() == orig_hook
+    assert any("Preserved existing unmanaged hook" in note for note in res.notes)
+
+
+def test_tooling_only_pyproject_and_inline_index_and_python_minor() -> None:
+    tooling_only = "[tool.ruff]\nline-length = 100\n"
+    merged = merge_pyproject_toml(
+        tooling_only,
+        project_name="tooling-only",
+        package_name="tooling_only",
+        profile="lib",
+        stacks=["python"],
+        web_framework=None,
+        with_db=False,
+    )
+    parsed = tomllib.loads(merged)
+    assert "project" not in parsed
+    assert parsed["tool"]["ruff"]["line-length"] == 100
+
+    assert infer_python_minor('[project]\nrequires-python = "<3.14,>=3.12"\n') == 12
+    inline_idx = (
+        '[project]\nname = "idx"\nversion = "0.1.0"\n'
+        '[tool.uv]\nindex = [{name = "a", url = "https://a.example/simple"}]\n'
+    )
+    merged_idx = merge_pyproject_toml(
+        inline_idx,
+        project_name="idx",
+        package_name="idx",
+        profile="lib",
+        stacks=["python"],
+        web_framework=None,
+        with_db=False,
+        index=PackageIndexConfig(name="b", url="https://b.example/simple"),
+    )
+    parsed_idx = tomllib.loads(merged_idx)
+    assert len(parsed_idx["tool"]["uv"]["index"]) == 2
+
+
+def test_brownfield_fullstack_upgrade_unions_stacks_and_syncs_vscode(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "evolving-app"
+    init_project(InitOptions(target_dir=target, profile="api", verify=False))
+    assert load_config(target).stacks == ["python"]
+
+    upgraded = init_project(
+        InitOptions(
+            target_dir=target,
+            profile="api",
+            stacks=["python", "typescript"],
+            web_framework="svelte",
+            verify=False,
+        )
+    )
+    cfg = load_config(target)
+    assert cfg.stacks == ["python", "typescript"]
+    assert cfg.web_framework == "svelte"
+    assert cfg.web_dir == "web"
+    assert (target / "web" / "package.json").is_file()
+    settings_data = json.loads(
+        (target / ".vscode" / "settings.json").read_text(encoding="utf-8")
+    )
+    assert settings_data["typescript.tsdk"] == "web/node_modules/typescript/lib"
+    assert check_vscode(target, cfg) == []
+    assert any("kept your existing `Makefile`" in note for note in upgraded.notes)
+
+
+def test_long_python_project_names_pass_ruff_format_and_lint_offline(
+    tmp_path: Path,
+) -> None:
+    long_name = "extremely-long-enterprise-service-project-name-fortyfive"
+    for profile in ("lib", "cli", "api"):
+        target = tmp_path / f"{profile}-{long_name}"
+        init_project(
+            InitOptions(
+                target_dir=target,
+                name=f"{profile}-{long_name}",
+                profile=profile,
+                verify=False,
+            )
+        )
+        fmt = subprocess.run(
+            ["uv", "run", "ruff", "format", "--check", str(target)],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert fmt.returncode == 0, fmt.stdout + fmt.stderr
+        lint = subprocess.run(
+            ["uv", "run", "ruff", "check", str(target)],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert lint.returncode == 0, lint.stdout + lint.stderr

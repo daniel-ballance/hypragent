@@ -16,7 +16,7 @@ from typer.testing import CliRunner
 from hypragent.cli import app
 from hypragent.config import Profile, WebFramework, load_config
 from hypragent.hooks import check_hooks
-from hypragent.init_project import InitOptions, init_project
+from hypragent.init import InitOptions, init_project
 from hypragent.ts_merge import (
     merge_package_json,
     merge_tsconfig_json,
@@ -191,6 +191,11 @@ def test_greenfield_pure_typescript_lib_has_zero_framework_or_python_sprawl(
     assert "svelte" not in pkg["devDependencies"]
     assert pkg["scripts"]["check"] == "tsc --noEmit"
     assert pkg["scripts"]["fmt:check"] == "oxfmt --check src vite.config.ts"
+    assert pkg["scripts"]["lint"] == "oxlint --deny-warnings src vite.config.ts"
+    assert pkg["files"] == ["dist"]
+    assert pkg["exports"]["."]["import"] == "./dist/index.js"
+    assert pkg["exports"]["."]["types"] == "./dist/index.d.ts"
+    assert "private" not in pkg
     assert pkg["knip"] == {"project": ["src/**/*.ts"]}
     assert pkg["hypragent"]["stacks"] == ["typescript"]
     assert "web_framework" not in pkg["hypragent"]
@@ -391,9 +396,7 @@ def test_fullstack_python_api_with_typescript_svelte_companion(tmp_path: Path) -
     )
     assert settings_data["typescript.tsdk"] == "web/node_modules/typescript/lib"
     assert settings_data["python.languageServer"] == "None"
-    assert (
-        settings_data["[svelte]"]["editor.defaultFormatter"] == "svelte.svelte-vscode"
-    )
+    assert settings_data["[svelte]"]["editor.defaultFormatter"] == "oxc.oxc-vscode"
     assert check_vscode(target, load_config(target)) == []
 
 
@@ -417,3 +420,102 @@ def test_invalid_typescript_flag_combinations_fail_cleanly(tmp_path: Path) -> No
     for argv in cases:
         res = runner.invoke(app, argv)
         assert res.exit_code == 2, f"expected exit 2 for {argv}, got {res.exit_code}"
+
+
+def test_brownfield_ts_preserves_cjs_handles_jsonc_and_aborts_atomically(
+    tmp_path: Path,
+) -> None:
+    # 1. Existing CommonJS package must not get `"type": "module"` or `"private": true`.
+    cjs_dir = tmp_path / "legacy-cjs"
+    cjs_dir.mkdir()
+    (cjs_dir / "package.json").write_text(
+        json.dumps({"name": "legacy-cjs", "main": "./index.cjs"}) + "\n",
+        encoding="utf-8",
+    )
+    (cjs_dir / "tsconfig.json").write_text(
+        "{\n"
+        "  // JSONC comment from tsc --init\n"
+        '  "extends": "@tsconfig/node22/tsconfig.json",\n'
+        '  "compilerOptions": {\n'
+        '    "outDir": "dist",\n'
+        "  },\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    res = init_project(InitOptions(target_dir=cjs_dir, verify=False))
+    assert res.mode == "brownfield"
+    pkg = json.loads((cjs_dir / "package.json").read_text(encoding="utf-8"))
+    assert "type" not in pkg
+    assert "private" not in pkg
+    tsconfig = json.loads((cjs_dir / "tsconfig.json").read_text(encoding="utf-8"))
+    assert tsconfig["compilerOptions"]["strict"] is True
+    # Must not inject `module` / `types` when `extends` is present.
+    assert "module" not in tsconfig["compilerOptions"]
+
+    # 2. Malformed tsconfig.json must abort BEFORE touching package.json.
+    broken_dir = tmp_path / "broken-ts"
+    broken_dir.mkdir()
+    orig_pkg = '{"name": "broken-ts"}\n'
+    (broken_dir / "package.json").write_text(orig_pkg, encoding="utf-8")
+    (broken_dir / "tsconfig.json").write_text("{ invalid json", encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid JSON"):
+        init_project(InitOptions(target_dir=broken_dir, verify=False))
+    assert (broken_dir / "package.json").read_text(encoding="utf-8") == orig_pkg
+
+
+def test_scoped_ts_cli_nested_git_safety_and_ci_workflow_pins(tmp_path: Path) -> None:
+    # Scoped npm CLI strips `@scope/` for bin command key and avoids nested `.git`.
+    parent = tmp_path / "monorepo"
+    parent.mkdir()
+    subprocess.run(
+        ["git", "init", "-b", "main"], cwd=parent, check=True, capture_output=True
+    )
+    sub = parent / "packages" / "cool-cli"
+    res = init_project(
+        InitOptions(
+            target_dir=sub,
+            name="@myorg/cool-cli",
+            primary_stack="typescript",
+            profile="cli",
+            with_ci=True,
+            verify=False,
+        )
+    )
+    assert res.project_name == "@myorg/cool-cli"
+    assert not (sub / ".git").exists()
+    pkg = json.loads((sub / "package.json").read_text(encoding="utf-8"))
+    assert pkg["bin"] == {"cool-cli": "./dist/cli.js"}
+    ci_text = (sub / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "version: 12" in ci_text
+    assert "astral-sh/setup-uv@v5" in ci_text
+    assert "node-version: '22'" in ci_text
+    assert "uvx hypragent vscode check" in ci_text
+    assert "uvx hypragent hygiene" in ci_text
+
+
+def test_explicit_ts_stack_ignores_tooling_only_pyproject_and_validates_config(
+    tmp_path: Path,
+) -> None:
+    mixed = tmp_path / "ts-with-toml"
+    mixed.mkdir()
+    (mixed / "pyproject.toml").write_text(
+        "[tool.rumdl]\ndisable = ['MD013']\n", encoding="utf-8"
+    )
+    init_project(
+        InitOptions(target_dir=mixed, primary_stack="typescript", verify=False)
+    )
+    settings_data = json.loads(
+        (mixed / ".vscode" / "settings.json").read_text(encoding="utf-8")
+    )
+    assert settings_data["typescript.tsdk"] == "node_modules/typescript/lib"
+    assert "[python]" not in settings_data
+
+    # Config validators reject empty stacks and path-traversal web_dir.
+    bad = tmp_path / "bad-cfg"
+    bad.mkdir()
+    (bad / "pyproject.toml").write_text(
+        '[tool.hypragent]\nstacks = ["python"]\nweb_dir = "../outside"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="relative path inside the repository"):
+        load_config(bad)

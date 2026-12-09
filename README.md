@@ -1,6 +1,6 @@
 # hypragent
 
-A practical specification—and eventually a toolkit—for high-signal **agentic software development**.
+A practical engineering doctrine and deterministic CLI toolkit for high-signal **agentic software development**.
 
 ## Thesis
 
@@ -8,7 +8,30 @@ Coding agents amplify whatever structure is already in a repository—and their 
 
 Without clear boundaries and strict feedback loops, agents are entropy multipliers: they append to god-files, invent duplicate libraries, hack around upstream bugs inline, write bloated mock tests to declare victory, and leave dead code behind. With strict static checks, cozy standardized toolsets, isolated shims, high-signal tests, targeted proofs, and live validation, agents get fast, unambiguous signal—and become force multipliers.
 
-`hypragent` starts by formalizing **the what**—the engineering properties, boundaries, and failure modes we care about—before building **the how** (CLIs, linters, skills, and project templates).
+## Quickstart
+
+Install or run directly with `uv`:
+
+```bash
+# Bootstrap a Python project (lib, cli, or api)
+uv run hypragent init my-lib
+uv run hypragent init my-cli --profile cli
+uv run hypragent init my-api --profile api
+
+# Bootstrap a standalone TypeScript project (pure TS, or add React / Svelte)
+uv run hypragent init my-ts-lib --stack typescript
+uv run hypragent init my-ts-cli --stack typescript --profile cli
+uv run hypragent init my-ts-api --stack typescript --profile api
+uv run hypragent init my-web --stack typescript --web-framework svelte
+
+# Bootstrap a full-stack Python API + companion TypeScript package (web/)
+uv run hypragent init my-app --profile api --with typescript --web-framework svelte
+
+# Adopt an existing Python or TypeScript repo (auto-detects manifest, safe --dry-run)
+uv run hypragent init . --dry-run
+```
+
+Implemented commands: `init`, `vscode (sync|check)`, `hooks (sync|check)`, `commits (check|prepare)`, `hygiene`, `shims`, `deps`, `gate`, and `version`. All check commands support `--json`.
 
 ## Scope
 
@@ -31,5 +54,5 @@ Language-agnostic principles come first, paired with language-specific golden st
   - [Rust + PyO3 + Maturin](docs/stacks/rust-pyo3.md) — Narrow, typed FFI seams and strict Rust hygiene when profiling justifies native code.
   - [TypeScript (with optional React & Svelte)](docs/stacks/typescript-web.md) — Strict standalone TS (`pnpm`/`vite`/`vitest`/`oxlint`/`oxfmt`/`knip`/`fast-check`) plus optional thin React or Svelte UI shells.
 - **Architecture**
-  - [Python Toolkit Design](docs/architecture/python-toolkit-design.md) — Bridging from "what" to "how": deterministic CLI engine, portable skills, `[tool.hypragent]` config surface, and `.vscode/` sync.
+  - [Python Toolkit Design](docs/architecture/python-toolkit-design.md) — Deterministic CLI engine, `[tool.hypragent]` config surface, Stage 1 gate, and `.vscode/` sync.
   - [TypeScript & Web Toolkit Design](docs/architecture/web-toolkit-design.md) — Standalone pure TypeScript (`lib`/`cli`/`api`), optional React/Svelte web apps, full-stack Python + TypeScript topologies, 3-file TS config, and `.vscode/` sync.

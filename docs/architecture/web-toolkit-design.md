@@ -70,7 +70,7 @@ With `--web-framework react` or `--web-framework svelte`, `hypragent init` adds 
 In full-stack repos (`python` + `typescript`):
 
 - **Single source of truth for wire contracts:** Shared event names, status unions, and payload constants live in one canonical backend module (`protocol.py`) mirrored in one frontend module (`protocol.ts`), with a fast Stage 1 check failing immediately if either side drifts.
-- **Unified dev & build flow:** Backend serves the built static `dist/` in production while Vite HMR proxies API/SSE routes during development—using the exact same auth and wire contracts.
+- **Unified dev & build flow (recommended architecture):** Serve the built static `dist/` from the Python backend in production while configuring Vite HMR to proxy API/SSE routes during development—using the exact same auth and wire contracts.
 - **Unified root `.vscode/`:** `hypragent vscode sync` writes one `.vscode/settings.json` and `.vscode/extensions.json` covering Python (`ruff` + `ty`), TypeScript (`oxc.oxc-vscode` + workspace TS SDK at `web/node_modules/typescript/lib` + optional `svelte.svelte-vscode`), and Markdown (`rumdl`).
 
 ## Complementary `.vscode/` Parity for TypeScript
@@ -80,5 +80,5 @@ When `typescript` (or `typescript-web`) is enabled, `hypragent vscode sync` laye
 - **Extensions:** `oxc.oxc-vscode`, `rvben.rumdl`, plus `svelte.svelte-vscode` only when `web_framework = "svelte"` (no `even-better-toml` in pure TypeScript repos).
 - **Settings:**
   - `"typescript.tsdk"` pointing at the workspace's pinned `node_modules/typescript/lib` (or `web/node_modules/typescript/lib` in full-stack repos) so VS Code never disagrees with `tsc` / `svelte-check`.
-  - `"oxc.typeAware": true` and `"editor.codeActionsOnSave": { "source.fixAll.oxc": "always" }` on TS/TSX/JS (and Svelte).
-  - Single default formatter per file type (`oxc.oxc-vscode` for TS/JS/CSS/JSON, `svelte.svelte-vscode` for `.svelte`, `rvben.rumdl` for Markdown)—zero Prettier/ESLint conflicts.
+  - `"oxc.typeAware": true` and `"editor.codeActionsOnSave": { "source.fixAll.oxc": "explicit" }` on TS/TSX/JS (and Svelte).
+  - Single default formatter per file type (`oxc.oxc-vscode` for TS/JS/CSS/JSON/Svelte matching CLI `oxfmt`, `rvben.rumdl` for Markdown)—zero Prettier/ESLint conflicts.

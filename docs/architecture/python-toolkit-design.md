@@ -1,14 +1,14 @@
 # Python Toolkit Architecture (Bridging "What" to "How")
 
-This document translates `hypragent`'s prose standards into a concrete, Python-first toolkit architecture—prioritizing strict deterministic signal, cozy Astral/Pydantic/tiangolo ergonomics, and full parity between human editors (`.vscode/`), coding agents, and CI.
+This document translates `hypragent`'s prose standards into a concrete toolkit architecture—prioritizing strict deterministic signal, cozy Astral/Pydantic/tiangolo ergonomics, and full parity between human editors (`.vscode/`), coding agents, and CI.
 
 ## Three Cooperating Layers
 
 Every standard splits cleanly across three layers so mechanical checks never rely on LLM discipline, and agent judgment never gets wasted on grep-able boilerplate:
 
-1. **Deterministic Engine (`hypragent` CLI):** Fast, zero-LLM Python CLI built on `uv`, `typer`, `rich`, and `pydantic`. Reads declarative config from `[tool.hypragent]` inside `pyproject.toml` (consolidating all tool configs in one file to avoid dotfile sprawl) and emits crisp human output or `--json` with deterministic exit codes.
-2. **Portable Agent Playbooks (`skills/` + `AGENTS.md` templates):** Repo-agnostic skills for judgment-heavy work (reading upstream changelogs, deciding whether a shim can be retired, pruning low-signal tests, writing/reconciling formal specs, running adversarial live QA, executing "add by subtracting" passes). Every skill invokes the `hypragent` CLI for ground truth.
-3. **Editor Parity Sync (`hypragent vscode`):** Derives and verifies `.vscode/settings.json` and `.vscode/extensions.json` directly from the project's declared stack and `pyproject.toml`—ensuring VS Code runs the exact same formatter, linter, type checker, Markdown checker, and test runner as CLI/CI.
+1. **Deterministic Engine (`hypragent` CLI):** Fast, zero-LLM Python CLI built on `uv`, `typer`, `rich`, and `pydantic`. Reads declarative config from `[tool.hypragent]` inside `pyproject.toml` (or `package.json["hypragent"]` in standalone TypeScript repos) and emits crisp human output or `--json` with deterministic exit codes (`0` pass, `1` drift/violation, `2` usage/config error).
+2. **Agent Guidance (`AGENTS.md` + future portable skills):** Lean orientation and hard invariants pointing agents directly at deterministic `hypragent` commands for ground truth.
+3. **Editor Parity Sync (`hypragent vscode`):** Derives and verifies `.vscode/settings.json` and `.vscode/extensions.json` directly from the project's declared stack—ensuring VS Code runs the exact same formatter, linter, type checker, Markdown checker, and test runner as CLI/CI.
 
 ## CLI Command Surface
 
@@ -16,74 +16,70 @@ Each subcommand maps cleanly to one practice and plugs into the 5-stage [Deliver
 
 | Command | Stage | Status | Responsibility |
 | --- | --- | --- | --- |
-| `hypragent init` | Bootstrap | **Implemented** | Bootstraps greenfield Python (`uv init`) or TypeScript (`--stack typescript`, `--profile lib\|cli\|api`, optional `--web-framework react\|svelte`), full-stack Python + TypeScript (`--with typescript`), or adopts brownfield repos with consolidated config, `.vscode/` parity, managed hooks, `Makefile`, and lean `AGENTS.md`. |
-| `hypragent vscode` | Stage 1 | **Implemented** | `sync` generates/updates `.vscode/{settings,extensions}.json`; `check` fails CI/gates if editor settings drifted from `pyproject.toml` or `package.json`. |
-| `hypragent commits` | Stage 1 | **Implemented** | Canonical Conventional Commits 1.0.0 + policy validator (`[tool.hypragent.commits]` or `package.json["hypragent"]["commits"]`: `check --file/--message/--range`, `prepare` for `git revert` rewrites). |
-| `hypragent hooks` | Stage 1 | **Implemented** | `sync` writes thin `.githooks/{commit-msg,prepare-commit-msg}` wrappers and sets `core.hooksPath` safely; `check` detects hook drift. |
-| `hypragent deps` | Stage 0 | *Planned* | Read-only PyPI latest-GA check, OSV vulnerability scan, `uv lock --upgrade --dry-run` downgrade/warning detector, and automatic join against active `SHIM(...)` tags. |
-| `hypragent shims` | Stage 0 / 1 | *Planned* | Live index of `SHIM(<pkg>):` tags; validates `Remove when:` notes, `_shims/` quarantine, and tagged escape hatches (`object.__setattr__` / monkeypatches). |
-| `hypragent hygiene` | Stage 1 | *Planned* | Downward-only ratchets (`file_loc`, `function_loc`, `nesting`, `private_imports` with `--update-ratchet` and `--previous-ratchet`), package boundary guards, banned-library checks, centralized env-config checks, PEP 810 `lazy import` leaf guards, and dead-code check orchestration. |
-| `hypragent tests` | Stage 1 | *Planned* | Antimicrobial test-signal audit: bans source-scraping and cross-test imports, flags sleep-polling and determinism smells, checks test-duration budgets, and runs scoped mutation checks on changed files. |
-| `hypragent verify` | Stage 2 | *Planned* | Source-revision sync-drift checker (generalized from `Synced to commit <sha>` skill headers), pinned deterministic TLA+/TLC runner (extensible to `Quint`/`everystate` and `Bend`/`Lean`), and property-suite runner. |
-| `hypragent perf` | Stage 4 | *Planned* | Deterministic `sys.modules` startup checks, `python -X importtime` forbidden-eager-import gate, CLI cold-start timings, scaling linearity checks, and dual-threshold (`>threshold_pct` AND `>min_delta_ms`) JSON baseline diffing. |
-| `hypragent gate` | Stages 0–4 | *Planned* | Ordered runner chaining the 5-stage pipeline (`--stage`, `--strict`, `--json`) locally and in CI. |
+| `hypragent init` | Bootstrap | **Implemented** | Plan-then-apply bootstrapper for greenfield Python (`uv init --lib`) or TypeScript (`--stack typescript`, `--profile lib\|cli\|api`, optional `--web-framework react\|svelte`), full-stack Python + TypeScript (`--with typescript`, `--web-dir`), or brownfield repos with JSONC-tolerant merges, `.vscode/` parity, managed hooks, `Makefile`, lean `AGENTS.md`, and unified Stage 1 verification. |
+| `hypragent vscode` | Stage 1 | **Implemented** | `sync` generates/updates `.vscode/{settings,extensions}.json`; `check` fails CI/gates if editor settings drifted from `pyproject.toml` or `package.json`. Honors `vscode.sync = false`. |
+| `hypragent commits` | Stage 1 | **Implemented** | Canonical Conventional Commits 1.0.0 + policy validator (`[tool.hypragent.commits]` or `package.json["hypragent"]["commits"]`: `check --file/--message/--range/--rev-range`, `prepare` for `git revert`/`Reapply` rewrites). |
+| `hypragent hooks` | Stage 1 | **Implemented** | `sync` writes thin `.githooks/{commit-msg,prepare-commit-msg}` wrappers (protecting unmanaged custom hooks unless `--force`) and activates `core.hooksPath` safely across worktrees; `check` detects hook drift and inactive hooks. |
+| `hypragent hygiene` | Stage 1 | **Implemented** | Downward-only ratchets (`file_loc`, `svelte_file_loc`, `test_file_loc`, `function_loc`, `nesting`, `private_imports` with `--update-ratchet`), `forbid_imports` architectural boundaries, and test-hygiene bans (source-scraping & cross-test imports). |
+| `hypragent shims` | Stage 0 / 1 | **Implemented** | Live index of `SHIM(<pkg>):` tags across Python and TypeScript `src/`; validates `Remove when:` notes, `_shims/` quarantine, and tagged `object.__setattr__` escape hatches. |
+| `hypragent deps` | Stage 0 | **Implemented** | Parses `uv.lock` and `pnpm-lock.yaml`, joins locked packages against active `SHIM(<pkg>):` tags, and queries PyPI/npm latest GA releases (`--offline` for deterministic local/CI inspection, `--strict` to fail when outdated packages hold active shims). |
+| `hypragent gate` | Stage 1 | **Implemented** | Unified Stage 1 runner executing the per-stack step registry (`ruff`, `ty`, `deptry`, `vulture`, `rumdl`, `pytest`, `cargo`, `pnpm`, `vscode check`, `hooks check`, `hygiene`, `shims`, `git diff --check`) with `--sync`, `--fail-fast/--no-fail-fast`, and `--json`. |
+| `hypragent tests` | Stage 1 | *Planned* | Extended test-signal audit: sleep-polling/determinism smells, per-test duration budgets, and scoped mutation checks on changed files. |
+| `hypragent verify` | Stage 2 | *Planned* | Source-revision sync-drift checker (`Synced to commit <sha>` headers) and pinned deterministic TLA+/TLC, Quint, and proof runners. |
+| `hypragent perf` | Stage 4 | *Planned* | `-X importtime` forbidden-eager-import gate, CLI cold-start timings, scaling linearity checks, and dual-threshold JSON baseline diffing. |
 
-## `hypragent init` & `sync` Lifecycle
+## `hypragent init` Lifecycle
 
-Instead of static template engines (Cookiecutter / Copier) that drift after day one and break on existing repositories, `hypragent init` composes directly on top of `uv init` and stays idempotent across greenfield and brownfield repos:
+Instead of static template engines (Cookiecutter / Copier) that drift after day one and break on existing repositories, `hypragent init` plans and validates all merges before writing, composes directly on `uv init --lib` for greenfield Python, and stays idempotent across greenfield and brownfield repos:
 
-1. **Delegate base scaffolding to `uv init` (greenfield only):** Runs `uv init --package` (with `uv_build`) when no `pyproject.toml` exists so `uv` owns `.python-version`, `src/` layout, and base metadata.
-2. **Merge strict config into `pyproject.toml` via `tomlkit`:** Format-preserving merges consolidate `[dependency-groups] dev`, `[tool.ruff]`, `[tool.ty]`, `[tool.pytest.ini_options]`, `[tool.rumdl]`, and `[tool.hypragent]` into **one file** without clobbering comments or user sections.
-3. **Strict separation of *seed-once* vs. *managed* files:**
-   - **Seed-once** (written only if absent): `AGENTS.md`, `.gitignore`, `README.md`, starter `src/` & `tests/test_smoke.py`, `.github/workflows/ci.yml`.
-   - **Managed** (kept aligned via `hypragent vscode sync` / `hypragent sync`): `.vscode/settings.json` (merging only hypragent-owned keys so user overrides survive), `.vscode/extensions.json`, and bundled skills.
-4. **Cozy profiles & safe adoption:**
-   - `--profile lib` (default), `--profile cli` (`typer` + `rich` + `pydantic-settings` + lazy-safe entrypoint), `--profile api` (`fastapi` + `uvicorn` + `pydantic-settings`, optional `--with db` for `sqlmodel`).
-   - `--dry-run` previews every create/update without touching disk; `--verify` runs `uv sync` + Stage 1 checks (`ruff`, `ty`, `rumdl`, `pytest`, `hypragent vscode check`) so greenfield repos start 100% green on second 1.
-   - Zero unnecessary files on new repos: no `.rumdl.toml`, `ruff.toml`, `pytest.ini`, or empty ratchet file until legacy debt actually exists.
+1. **Snapshot & plan before writes:** Reads existing manifests (including JSONC `tsconfig.json` and `.vscode/*.json`), validates all config merges, and snapshots pre-existing files (`.gitignore`, `src/<pkg>/__init__.py`) so legacy repos are never clobbered.
+2. **Delegate base Python scaffolding to `uv init --lib` (greenfield only):** Runs `uv init --lib --build-backend uv` (or `maturin` with `--with rust-pyo3`) when no `pyproject.toml` exists so `uv` owns `.python-version`, `src/` layout, and base metadata.
+3. **Merge strict config into `pyproject.toml` via `tomlkit`:** Format-preserving merges consolidate `[dependency-groups] dev`, `[tool.ruff]`, `[tool.ty]`, `[tool.pytest.ini_options]`, `[tool.rumdl]`, `[tool.deptry]`, `[tool.vulture]`, and `[tool.hypragent]` into **one file** without clobbering comments or out-of-order user tables.
+4. **Strict separation of *seed-once* vs. *managed* files:**
+   - **Seed-once** (written only if absent, or only overwriting freshly generated `uv init` defaults): `.gitignore`, `Makefile`, `AGENTS.md`, `README.md`, starter `src/` & `tests/`, and optional `.github/workflows/ci.yml`.
+   - **Managed** (kept aligned via `hypragent vscode sync` / `hypragent hooks sync`): `.vscode/settings.json` (merging only hypragent-owned keys), `.vscode/extensions.json`, and `.githooks/` wrappers (preserving unmanaged user hooks unless `--force`).
+5. **Cozy profiles & safe adoption:**
+   - `--profile lib` (default), `--profile cli` (`typer` + `rich` + `pydantic-settings` + lazy-safe entrypoint + startup-budget test), `--profile api` (`fastapi` + `uvicorn` + `pydantic-settings`, optional `--with-db` for `sqlmodel`).
+   - `--dry-run` previews every create/update using the merged in-memory config without touching disk; `--verify` runs the unified Stage 1 `gate` (`uv sync`, `ruff`, `ty`, `deptry`, `vulture`, `rumdl`, `pytest`, `vscode check`, `hooks check`, `hygiene`, `shims`, `git diff --check`) and prints the full action table even on verification failure.
 
 ## Declarative Config Surface (`[tool.hypragent]`)
 
-Instead of copying 600-line custom hygiene scripts across repositories, each repo declares its project-specific facts in `pyproject.toml`:
+Every key below is implemented and validated strictly (`extra = "forbid"`) by `hypragent`:
 
 ```toml
 [tool.hypragent]
-stacks = ["python"] # optional: "rust-pyo3", "typescript" (alias: "typescript-web")
+stacks = ["python"] # supported: "python", "rust-pyo3", "typescript" (alias: "typescript-web")
+# web_framework = "svelte" # optional: "react" or "svelte"
+# web_dir = "web"          # companion TS directory for full-stack repos
 ratchet_file = ".hypragent/ratchet.json"
 
 [tool.hypragent.caps]
 file_loc = 650
+svelte_file_loc = 700
 test_file_loc = 750
 function_loc = 120
 nesting = 6
 private_imports = 0
 
 [tool.hypragent.boundaries]
-# Example: keep core UI-framework-free and standalone packages isolated
-forbid_imports = [
-  { from = "myapp-core", forbid = ["textual", "myapp.tui"] },
-]
-settings_module = "myapp/settings.py"
-env_prefix = "MYAPP_"
-
-[tool.hypragent.lazy]
-leaf_modules = ["myapp.cli", "myapp.settings", "myapp.telemetry"]
-forbid_eager = ["pydantic_ai", "textual", "fastapi", "opentelemetry"]
+forbid_source_scraping = true
+forbid_cross_test_imports = true
+# forbid_imports = [{ from = "src/myapp/core", forbid = ["fastapi"] }]
 
 [tool.hypragent.shims]
-quarantine_dirs = ["src/myapp/_shims"]
+quarantine_dirs = ["_shims"]
 require_remove_when = true
 require_tag_on_setattr = true
 
-[tool.hypragent.tests]
-forbid_source_scraping = true
-forbid_cross_test_imports = true
-forbid_bare_sleep = true
-max_single_test_ms = 2000
-
 [tool.hypragent.vscode]
 sync = true
+
+[tool.hypragent.commits]
+max_header_length = 100
+max_line_length = 100
 ```
+
+*Planned future sections (not yet accepted by the strict schema):* `[tool.hypragent.lazy]`, `[tool.hypragent.tests]`, and `[tool.hypragent.verify]`.
 
 ## Complementary `.vscode/` Parity Blueprint
 
@@ -101,13 +97,14 @@ When `hypragent vscode sync` runs on a Python project, it writes workspace-relat
   "files.insertFinalNewline": true,
   "files.trimTrailingWhitespace": true,
   "editor.formatOnSave": true,
-  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
   "python.languageServer": "None",
   "ty.disableLanguageServices": false,
   "python.testing.pytestEnabled": true,
   "python.testing.unittestEnabled": false,
   "[python]": {
     "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true,
     "editor.codeActionsOnSave": {
       "source.fixAll.ruff": "explicit",
       "source.organizeImports.ruff": "explicit"
@@ -115,23 +112,25 @@ When `hypragent vscode sync` runs on a Python project, it writes workspace-relat
   },
   "[markdown]": {
     "editor.defaultFormatter": "rvben.rumdl",
+    "editor.formatOnSave": true,
     "editor.codeActionsOnSave": {
       "source.fixAll.rumdl": "explicit"
     },
     "files.trimTrailingWhitespace": false
+  },
+  "[toml]": {
+    "editor.formatOnSave": true
   }
 }
 ```
 
-Key design rule: `hypragent vscode sync` owns a clean, predictable set of workspace keys without clobbering unrelated user-local VS Code preferences—and `hypragent vscode check` flags drift whenever `pyproject.toml` changes (for example, adding `rust-pyo3` or `typescript-web` to `stacks`).
+Key design rule: `hypragent vscode sync` owns a clean, predictable set of workspace keys without clobbering unrelated user-local VS Code preferences—and `hypragent vscode check` flags drift whenever `pyproject.toml` or `package.json` changes (unless `[tool.hypragent.vscode] sync = false`).
 
-## Phased Implementation Order
+## Phased Implementation Status
 
-1. **Vertical Slice 1 — Bootstrap & Editor Parity (`init` + `vscode`):**
-   Build the `uv` Python package, declarative `[tool.hypragent]` Pydantic config loader, `hypragent vscode sync/check` parity engine, and `hypragent init` (greenfield `uv init` composition + brownfield `tomlkit` merge + `--profile lib|cli|api` + `--dry-run` + `--verify`). Dogfood immediately on `hypragent` itself and smoke-test a real generated project.
-2. **Vertical Slice 2 — Hygiene, Shims & Deps (`hygiene` + `shims` + `deps`):**
-   Build the downward ratchet engine, AST hygiene checks, shim index + PyPI/OSV/`uv lock --upgrade --dry-run` join. **Litmus test:** run read-only against a real multi-package Python workspace to verify it handles non-trivial boundaries without special-case hacks.
-3. **Vertical Slice 3 — Test Signal, Dead Code, Verification & Full Gate (`tests` + `perf` + `verify` + `skills/` + `gate`):**
-   Add antimicrobial test checks (anti-flake, duration budgets, scoped mutation hooks), dead-code integration, `-X importtime` + baseline benchmark runner, revision-backed verification sync checking, portable `skills/`, and the 5-stage `gate`.
-4. **Vertical Slice 4 — Web & Rust Multi-Stack Parity:**
-   Extend `init`, `vscode`, and checks for TypeScript/React/Svelte (`pnpm`, `vite`, `oxlint`, `knip`, `svelte-check`/`tsc`, `vitest`, `fast-check`, Oxc/Svelte `.vscode/` layer) and Rust/PyO3 (`maturin`, `clippy`, `cargo-machete`, `.pyi` stub parity, `rust-analyzer` `.vscode/` layer).
+1. **Vertical Slice 1 — Bootstrap, Commits, Hooks & Editor Parity (`init`, `vscode`, `commits`, `hooks`) — *Shipped*:**
+   Python and standalone/full-stack TypeScript bootstrapping (`lib`/`cli`/`api`, optional React/Svelte), JSONC-tolerant merges, Conventional Commits 1.0.0 engine, managed worktree-safe hooks, and `.vscode/` parity.
+2. **Vertical Slice 2 — Hygiene, Shims, Deps & Unified Stage 1 Gate (`hygiene`, `shims`, `deps`, `gate`) — *Shipped*:**
+   Downward-only ratchets, AST complexity & boundary checks, `SHIM(<pkg>):` quarantine auditing, `uv.lock`/`pnpm-lock.yaml` + registry shim-join checks, unified Stage 1 step registry, and lazy modular `cli/` + `init/` subpackages.
+3. **Vertical Slice 3 — Extended Test Signal, Formal Verification & Perf (`tests`, `verify`, `perf`, portable `skills/`) — *Planned*:**
+   Antimicrobial test-timing/sleep checks, revision-backed TLA+/Quint sync verification, `-X importtime` + baseline benchmark diffing, and bundled agent playbooks.

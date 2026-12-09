@@ -55,7 +55,7 @@ def desired_extensions(config: HypragentConfig) -> list[str]:
 
 
 def _ts_sdk_path(web_dir: str) -> str:
-    cleaned = web_dir.strip().strip("/")
+    cleaned = Path(web_dir.strip() or ".").as_posix().lstrip("./").strip("/")
     if not cleaned or cleaned == ".":
         return "node_modules/typescript/lib"
     return f"{cleaned}/node_modules/typescript/lib"
@@ -73,7 +73,7 @@ def desired_settings(config: HypragentConfig) -> dict[str, object]:
     if "python" in config.stacks:
         settings.update(
             {
-                "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+                "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
                 "python.languageServer": "None",
                 "ty.disableLanguageServices": False,
                 "python.testing.pytestEnabled": True,
@@ -107,7 +107,7 @@ def desired_settings(config: HypragentConfig) -> dict[str, object]:
         )
 
     if has_typescript_stack(config.stacks):
-        oxc_actions: dict[str, object] = {"source.fixAll.oxc": "always"}
+        oxc_actions: dict[str, object] = {"source.fixAll.oxc": "explicit"}
         oxc_code_block: dict[str, object] = {
             "editor.defaultFormatter": "oxc.oxc-vscode",
             "editor.formatOnSave": True,
@@ -133,7 +133,7 @@ def desired_settings(config: HypragentConfig) -> dict[str, object]:
         )
         if config.web_framework == "svelte":
             settings["[svelte]"] = {
-                "editor.defaultFormatter": "svelte.svelte-vscode",
+                "editor.defaultFormatter": "oxc.oxc-vscode",
                 "editor.formatOnSave": True,
                 "editor.codeActionsOnSave": dict(oxc_actions),
             }
@@ -184,12 +184,32 @@ def merge_extensions(
     )
 
     combined: list[str] = []
-    for ext in (*required, *existing_recs):
+    if set(required).issubset(set(existing_recs)):
+        # Already contains all required entries; keep existing order deduplicated.
+        source = tuple(existing_recs)
+    else:
+        source = (*required, *existing_recs)
+    for ext in source:
         if ext not in combined:
             combined.append(ext)
 
     merged["recommendations"] = combined
     return merged
+
+
+def _values_equal_strict(actual: object, expected: object) -> bool:
+    """Strict JSON scalar/container comparison (distinguishes `1` from `True`)."""
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(
+            _values_equal_strict(a, b) for a, b in zip(actual, expected, strict=True)
+        )
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return set(actual.keys()) == set(expected.keys()) and all(
+            _values_equal_strict(actual[k], expected[k]) for k in expected
+        )
+    return actual == expected
 
 
 def _settings_drift(
@@ -211,7 +231,7 @@ def _settings_drift(
             actual_dict = {str(k): v for k, v in actual.items()}
             expected_dict = {str(k): v for k, v in expected.items()}
             reasons.extend(_settings_drift(actual_dict, expected_dict, dotted))
-        elif actual != expected:
+        elif not _values_equal_strict(actual, expected):
             reasons.append(f"setting `{dotted}` is {actual!r}, expected {expected!r}")
     return reasons
 
@@ -226,6 +246,9 @@ def _extensions_drift(existing: dict[str, object], required: list[str]) -> list[
 
 def plan_vscode_sync(project_root: Path, config: HypragentConfig) -> list[FilePlan]:
     """Plan deterministic `.vscode/` settings and extensions updates."""
+    if not config.vscode.sync:
+        return []
+
     vscode_dir = project_root / ".vscode"
     plans: list[FilePlan] = []
 
@@ -286,7 +309,7 @@ def sync_vscode(
     *,
     dry_run: bool = False,
 ) -> list[FilePlan]:
-    """Write `.vscode/` parity files unless `dry_run` is True."""
+    """Write `.vscode/` parity files unless `dry_run` is True or `vscode.sync=False`."""
     plans = plan_vscode_sync(project_root, config)
     if not dry_run:
         for plan in plans:
@@ -297,6 +320,8 @@ def sync_vscode(
 
 def check_vscode(project_root: Path, config: HypragentConfig) -> list[str]:
     """Return drift messages for `.vscode/` files (empty list means in sync)."""
+    if not config.vscode.sync:
+        return []
     return [
         f"{plan.path}: {reason}"
         for plan in plan_vscode_sync(project_root, config)

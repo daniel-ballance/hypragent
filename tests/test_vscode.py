@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from hypothesis import given, settings
@@ -10,7 +11,7 @@ from hypothesis import strategies as st
 from typer.testing import CliRunner
 
 from hypragent.cli import app
-from hypragent.config import HypragentConfig, Stack, WebFramework
+from hypragent.config import HypragentConfig, Stack, VSCodeConfig, WebFramework
 from hypragent.vscode import (
     check_vscode,
     desired_extensions,
@@ -111,8 +112,14 @@ def test_vscode_sync_and_check_roundtrip_preserves_unrelated_settings(
     )
     vscode_dir = tmp_path / ".vscode"
     vscode_dir.mkdir()
+    # JSONC input with comments, trailing commas, and UTF-8 non-ASCII value.
     (vscode_dir / "settings.json").write_text(
-        json.dumps({"editor.fontSize": 15, "python.languageServer": "Pylance"}),
+        "{\n"
+        "  // Team comment\n"
+        '  "editor.fontSize": 15,\n'
+        '  "user.author": "José",\n'
+        '  /* Legacy LS */ "python.languageServer": "Pylance",\n'
+        "}\n",
         encoding="utf-8",
     )
 
@@ -124,27 +131,26 @@ def test_vscode_sync_and_check_roundtrip_preserves_unrelated_settings(
 
     dry = runner.invoke(app, ["vscode", "sync", str(tmp_path), "--dry-run"])
     assert dry.exit_code == 0
-    # Dry run must not mutate settings or create extensions.json.
     assert not (vscode_dir / "extensions.json").exists()
-    assert (
-        json.loads((vscode_dir / "settings.json").read_text(encoding="utf-8"))[
-            "python.languageServer"
-        ]
-        == "Pylance"
-    )
 
     synced = runner.invoke(app, ["vscode", "sync", str(tmp_path)])
     assert synced.exit_code == 0
 
-    settings_data = json.loads(
-        (vscode_dir / "settings.json").read_text(encoding="utf-8")
-    )
+    settings_raw = (vscode_dir / "settings.json").read_text(encoding="utf-8")
+    assert "José" in settings_raw
+    if os.name == "posix":
+        assert ((vscode_dir / "extensions.json").stat().st_mode & 0o777) == 0o644
+
+    settings_data = json.loads(settings_raw)
     assert settings_data["editor.fontSize"] == 15
+    assert settings_data["python.defaultInterpreterPath"] == "${workspaceFolder}/.venv"
     assert settings_data["python.languageServer"] == "None"
     assert settings_data["rust-analyzer.check.command"] == "clippy"
     assert settings_data["oxc.typeAware"] is True
+    assert settings_data["[svelte]"]["editor.defaultFormatter"] == "oxc.oxc-vscode"
     assert (
-        settings_data["[svelte]"]["editor.defaultFormatter"] == "svelte.svelte-vscode"
+        settings_data["[typescript]"]["editor.codeActionsOnSave"]["source.fixAll.oxc"]
+        == "explicit"
     )
 
     ext_data = json.loads((vscode_dir / "extensions.json").read_text(encoding="utf-8"))
@@ -162,7 +168,6 @@ def test_vscode_sync_and_check_roundtrip_preserves_unrelated_settings(
     check_after = runner.invoke(app, ["vscode", "check", str(tmp_path)])
     assert check_after.exit_code == 0
 
-    # Second sync reports unchanged files.
     second = sync_vscode(
         tmp_path,
         HypragentConfig(
@@ -181,13 +186,67 @@ def test_vscode_sync_and_check_roundtrip_preserves_unrelated_settings(
     )
 
 
-def test_vscode_check_rejects_invalid_hypragent_config(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text(
+def test_vscode_check_rejects_invalid_config_and_bool_int_mismatch(
+    tmp_path: Path,
+) -> None:
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    (bad_dir / "pyproject.toml").write_text(
         "[tool.hypragent]\nunknown_option = true\n",
         encoding="utf-8",
     )
-    result = runner.invoke(app, ["vscode", "check", str(tmp_path)])
+    result = runner.invoke(app, ["vscode", "check", str(bad_dir)])
     assert result.exit_code == 2
+    # Escaped Rich output must preserve `[tool.hypragent]`.
+    assert "[tool.hypragent]" in result.output
+
+    json_err = runner.invoke(app, ["vscode", "check", str(bad_dir), "--json"])
+    assert json_err.exit_code == 2
+    assert json.loads(json_err.stdout)["ok"] is False
+
+    # Numeric 1 must not satisfy boolean True for `editor.formatOnSave`.
+    type_dir = tmp_path / "type-mismatch"
+    type_dir.mkdir()
+    sync_vscode(type_dir, HypragentConfig())
+    settings_path = type_dir / ".vscode" / "settings.json"
+    data = json.loads(settings_path.read_text(encoding="utf-8"))
+    data["editor.formatOnSave"] = 1
+    settings_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    issues = check_vscode(type_dir, HypragentConfig())
+    assert any("editor.formatOnSave" in issue for issue in issues)
+
+
+def test_vscode_sync_honors_disabled_switch_and_extras(tmp_path: Path) -> None:
+    disabled_dir = tmp_path / "disabled"
+    disabled_dir.mkdir()
+    (disabled_dir / "pyproject.toml").write_text(
+        "[tool.hypragent.vscode]\nsync = false\n",
+        encoding="utf-8",
+    )
+    res_sync = runner.invoke(app, ["vscode", "sync", str(disabled_dir)])
+    assert res_sync.exit_code == 0
+    assert not (disabled_dir / ".vscode").exists()
+    res_check = runner.invoke(app, ["vscode", "check", str(disabled_dir)])
+    assert res_check.exit_code == 0
+
+    extras_dir = tmp_path / "extras"
+    extras_dir.mkdir()
+    cfg = HypragentConfig(
+        vscode=VSCodeConfig(
+            extra_recommendations=["ms-vscode.makefile-tools"],
+            extra_settings={"editor.tabSize": 2},
+        )
+    )
+    sync_vscode(extras_dir, cfg)
+    assert check_vscode(extras_dir, cfg) == []
+    settings_data = json.loads(
+        (extras_dir / ".vscode" / "settings.json").read_text(encoding="utf-8")
+    )
+    assert settings_data["editor.tabSize"] == 2
+    ext_data = json.loads(
+        (extras_dir / ".vscode" / "extensions.json").read_text(encoding="utf-8")
+    )
+    assert "ms-vscode.makefile-tools" in ext_data["recommendations"]
 
 
 def test_vscode_sync_supports_standalone_package_json_and_web_dir(
@@ -214,7 +273,7 @@ def test_vscode_sync_supports_standalone_package_json_and_web_dir(
     fullstack = tmp_path / "fullstack"
     fullstack.mkdir()
     (fullstack / "pyproject.toml").write_text(
-        '[tool.hypragent]\nstacks = ["python", "typescript"]\nweb_dir = "web"\n',
+        '[tool.hypragent]\nstacks = ["python", "typescript"]\nweb_dir = "./web"\n',
         encoding="utf-8",
     )
     res_full = runner.invoke(app, ["vscode", "sync", str(fullstack)])

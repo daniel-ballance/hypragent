@@ -24,23 +24,29 @@ _BREAKING_LIKE_RE = re.compile(
     r"^(?P<token>[Bb][Rr][Ee][Aa][Kk][Ii][Nn][Gg][- ][Cc][Hh][Aa][Nn][Gg][Ee])"
     r"(?P<sep>\s*:\s*|\s+#)(?P<rest>.*)$"
 )
+_UPPER_BREAKING_RE = re.compile(
+    r"^(?P<token>BREAKING CHANGE|BREAKING-CHANGE)(?P<sep>\s*:\s*|\s+#)(?P<rest>.*)$"
+)
 _BARE_BREAKING_RE = re.compile(r"^(?:BREAKING CHANGE|BREAKING-CHANGE)\s*$")
 _FOOTER_TOKEN_RE = re.compile(
     r"^(?P<token>[A-Za-z0-9][A-Za-z0-9-]*)(?P<sep>: | #)(?P<value>.*)$"
 )
 _FOOTER_EMPTY_RE = re.compile(r"^(?P<token>[A-Za-z0-9][A-Za-z0-9-]*)(?P<sep>:| #)\s*$")
 _REVERT_STD_RE = re.compile(
-    r'^Revert "(?P<subject>.+)"\n\n'
-    r"This reverts commit (?P<sha>[0-9a-f]{7,40})"
-    r"(?:, reversing\nchanges made to [0-9a-f]{7,40})?\.(?P<tail>.*)$",
-    re.DOTALL,
+    r'^Revert "(?P<subject>[^\n]+)"\n\n'
+    r"This reverts commit (?P<sha>[0-9a-f]{7,64})"
+    r"(?:, reversing\nchanges made to [0-9a-f]{7,64})?\.(?P<tail>[\s\S]*)$"
+)
+_REAPPLY_STD_RE = re.compile(
+    r'^Reapply "(?P<subject>[^\n]+)"\n\n'
+    r"This reverts commit (?P<sha>[0-9a-f]{7,64})"
+    r"(?:, reversing\nchanges made to [0-9a-f]{7,64})?\.(?P<tail>[\s\S]*)$"
 )
 _REVERT_REF_RE = re.compile(
     r"^[^\n]+ \*\*\* SAY WHY WE ARE REVERTING ON THE TITLE LINE \*\*\*\n\n"
-    r"This reverts commit (?P<sha>[0-9a-f]{7,40}) "
-    r"\((?P<subject>.+), \d{4}-\d{2}-\d{2}\)"
-    r"(?:, reversing\nchanges made to [0-9a-f]{7,40} \([^)]+\))?\.(?P<tail>.*)$",
-    re.DOTALL,
+    r"This reverts commit (?P<sha>[0-9a-f]{7,64}) "
+    r"\((?P<subject>[^\n]+), \d{4}-\d{2}-\d{2}\)"
+    r"(?:, reversing\nchanges made to [0-9a-f]{7,64} \([^)]+\))?\.(?P<tail>[\s\S]*)$"
 )
 _URL_RE = re.compile(r"https?://\S+")
 
@@ -186,6 +192,16 @@ def _is_footer_start(line: str) -> bool:
     )
 
 
+def _split_body_and_footer_paragraphs(
+    paragraphs: list[list[str]],
+) -> tuple[list[list[str]], list[list[str]]]:
+    """Split paragraphs into body paragraphs and trailing footer paragraphs."""
+    split_idx = len(paragraphs)
+    while split_idx > 0 and _is_footer_start(paragraphs[split_idx - 1][0]):
+        split_idx -= 1
+    return paragraphs[:split_idx], paragraphs[split_idx:]
+
+
 def _check_bare_breaking_lines(
     body_lines: list[str],
     config: CommitsConfig,
@@ -209,18 +225,28 @@ def _check_bare_breaking_lines(
 
 
 def _check_mid_body_breaking_lines(
-    earlier_paragraphs: list[list[str]],
+    body_paragraphs: list[list[str]],
     config: CommitsConfig,
     violations: list[CommitViolation],
 ) -> None:
-    for paragraph in earlier_paragraphs:
-        for line in paragraph:
-            if not _BREAKING_LIKE_RE.match(line):
+    for paragraph in body_paragraphs:
+        for idx, line in enumerate(paragraph):
+            if not _UPPER_BREAKING_RE.match(line):
                 continue
             bc_err = _validate_breaking_line(line)
             if bc_err is not None:
                 violations.append(bc_err)
-            if config.forbid_mid_body_breaking_change:
+            if idx > 0:
+                violations.append(
+                    CommitViolation(
+                        rule="spec:rule-8",
+                        kind="spec",
+                        message=(
+                            "Footers must be separated from the body by a blank line."
+                        ),
+                    )
+                )
+            elif config.forbid_mid_body_breaking_change:
                 violations.append(
                     CommitViolation(
                         rule="policy:mid-body-breaking-change",
@@ -280,27 +306,11 @@ def _validate_body_and_footers(
         return
 
     _check_bare_breaking_lines(body_lines, config, violations)
-    _check_mid_body_breaking_lines(paragraphs[:-1], config, violations)
+    body_paragraphs, footer_paragraphs = _split_body_and_footer_paragraphs(paragraphs)
+    _check_mid_body_breaking_lines(body_paragraphs, config, violations)
 
-    last_para = paragraphs[-1]
-    if _is_footer_start(last_para[0]):
-        _validate_footer_paragraph(last_para, violations)
-    else:
-        for line in last_para[1:]:
-            if not _BREAKING_LIKE_RE.match(line):
-                continue
-            bc_err = _validate_breaking_line(line)
-            if bc_err is not None:
-                violations.append(bc_err)
-            violations.append(
-                CommitViolation(
-                    rule="spec:rule-8",
-                    kind="spec",
-                    message=(
-                        "Footers must be separated from the body by a blank line."
-                    ),
-                )
-            )
+    for footer_para in footer_paragraphs:
+        _validate_footer_paragraph(footer_para, violations)
 
     _check_body_line_lengths(body_lines, config.max_line_length, violations)
 
@@ -521,28 +531,43 @@ def validate_commit_message(
     return CommitCheckResult(ok=not violations, subject=subject, violations=violations)
 
 
-def extract_revert_parts(raw_message: str) -> tuple[str, str, str] | None:
-    """Extract `(subject, sha, tail)` from standard or `revert.reference` messages."""
+def extract_revert_parts(raw_message: str) -> tuple[str, str, str, bool] | None:
+    """Extract `(subject, sha, tail, is_reapply)` from git revert/reapply messages."""
     normalized = raw_message.replace("\r\n", "\n")
-    match = _REVERT_STD_RE.match(normalized) or _REVERT_REF_RE.match(normalized)
-    if not match:
+    is_reapply = False
+    match = _REVERT_STD_RE.match(normalized)
+    if match is None:
+        match = _REAPPLY_STD_RE.match(normalized)
+        is_reapply = match is not None
+    if match is None:
+        match = _REVERT_REF_RE.match(normalized)
+    if match is None:
         return None
     subject, sha, tail = match.group("subject"), match.group("sha"), match.group("tail")
     if not (
         isinstance(subject, str) and isinstance(sha, str) and isinstance(tail, str)
     ):
         return None
-    return (subject.strip(), sha, tail.lstrip("\n"))
+    return (subject.strip(), sha, tail.lstrip("\n"), is_reapply)
 
 
-def _format_revert_description(raw_subject: str) -> str:
-    cleaned = raw_subject.rstrip(".") or raw_subject
+def _format_revert_description(raw_subject: str, *, is_reapply: bool = False) -> str:
+    cleaned = raw_subject.strip().rstrip(". ")
+    if not cleaned:
+        return "reapply commit" if is_reapply else "reverted commit"
     lower = cleaned.lower()
+    if is_reapply:
+        if lower.startswith("reapply "):
+            return cleaned
+        return f"reapply {cleaned}"
     if lower.startswith("revert: "):
-        inner = cleaned[len("revert: ") :].strip()
+        inner = cleaned[len("revert: ") :].strip().rstrip(". ")
+        if not inner:
+            return "reapply commit"
         if inner.lower().startswith("reapply "):
-            return inner[len("reapply ") :].strip() or cleaned
-        return f"reapply {inner}" if inner else cleaned
+            rest = inner[len("reapply ") :].strip().rstrip(". ")
+            return rest or "reverted commit"
+        return f"reapply {inner}"
     return cleaned
 
 
@@ -552,16 +577,18 @@ def rewrite_revert_message(
     max_header_length: int | None = None,
     resolved_sha: str | None = None,
 ) -> str | None:
-    """Rewrite git's default or `revert.reference` message into spec FAQ format."""
+    """Rewrite git's default, reapply, or `revert.reference` message into spec FAQ."""
     parts = extract_revert_parts(raw_message)
     if parts is None:
         return None
-    raw_subject, sha, tail = parts
+    raw_subject, sha, tail, is_reapply = parts
     ref_sha = resolved_sha if resolved_sha is not None and resolved_sha != "" else sha
-    desc = _format_revert_description(raw_subject)
+    desc = _format_revert_description(raw_subject, is_reapply=is_reapply)
     header = f"revert: {desc}"
     if max_header_length is not None and len(header) > max_header_length:
         header = header[:max_header_length].rstrip(" .")
+        if len(header) <= len("revert:"):
+            header = "revert: change"
     base = f"{header}\n\nRefs: {ref_sha}\n"
     if tail:
         return f"{base}\n{tail}"
