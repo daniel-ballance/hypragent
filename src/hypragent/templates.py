@@ -5,6 +5,10 @@ from __future__ import annotations
 from hypragent.config import Profile, Stack
 
 
+def _future_header(future_annotations: bool) -> str:
+    return "from __future__ import annotations\n\n" if future_annotations else ""
+
+
 def render_gitignore(stacks: list[Stack]) -> str:
     """Render a minimal `.gitignore` covering Python and any opted-in stacks."""
     lines = [
@@ -51,6 +55,8 @@ def render_readme_md(project_name: str, package_name: str, profile: Profile) -> 
         "uv run ruff format --check .\n"
         "uv run ruff check .\n"
         "uv run ty check\n"
+        "uv run deptry src\n"
+        "uv run vulture\n"
         "uv run rumdl check .\n"
         "uv run pytest\n"
         "```\n"
@@ -78,10 +84,10 @@ def render_agents_md(project_name: str, package_name: str, profile: Profile) -> 
         )
     layout_lines.extend(
         [
-            "- `tests/` — Fast, deterministic behavioral and property-based tests.",
+            "- `tests/` — Fast, deterministic behavioral, startup, and property tests.",
             (
                 "- `pyproject.toml` — Consolidated config (`uv`, `ruff`, `ty`, "
-                "`pytest`, `rumdl`, `hypragent`)."
+                "`deptry`, `vulture`, `pytest`, `rumdl`, `hypragent`)."
             ),
             (
                 "- `.githooks/` — Managed Conventional Commits wrappers "
@@ -159,6 +165,8 @@ def render_makefile(project_name: str) -> str:
         "\t$(UV) run ruff format --check .\n"
         "\t$(UV) run ruff check .\n"
         "\t$(UV) run ty check\n"
+        "\t$(UV) run deptry src\n"
+        "\t$(UV) run vulture\n"
         "\t$(UV) run rumdl check .\n"
         "\t$(UV) run pytest\n"
         "\tgit diff --check\n"
@@ -194,6 +202,8 @@ def render_ci_workflow() -> str:
         "          uv run ruff format --check .\n"
         "          uv run ruff check .\n"
         "          uv run ty check\n"
+        "          uv run deptry src\n"
+        "          uv run vulture\n"
         "          uv run rumdl check .\n"
         "          uv run pytest\n"
         "          git diff --check\n\n"
@@ -208,22 +218,31 @@ def render_ci_workflow() -> str:
     )
 
 
-def render_package_init(project_name: str) -> str:
+def render_package_init(
+    project_name: str,
+    *,
+    future_annotations: bool = True,
+) -> str:
     """Render a minimal, lazy-safe package `__init__.py`."""
     return (
         f'"""{project_name} package."""\n\n'
-        "from __future__ import annotations\n\n"
+        f"{_future_header(future_annotations)}"
         '__version__ = "0.1.0"\n'
         '__all__ = ["__version__"]\n'
     )
 
 
-def render_settings_module(project_name: str, package_name: str) -> str:
+def render_settings_module(
+    project_name: str,
+    package_name: str,
+    *,
+    future_annotations: bool = True,
+) -> str:
     """Render a centralized `pydantic-settings` module."""
     env_prefix = f"{package_name.upper()}_"
     return (
         f'"""Centralized configuration for `{project_name}`."""\n\n'
-        "from __future__ import annotations\n\n"
+        f"{_future_header(future_annotations)}"
         "from pydantic_settings import BaseSettings, SettingsConfigDict\n\n\n"
         "class Settings(BaseSettings):\n"
         '    """Settings loaded from environment variables and `.env`."""\n\n'
@@ -239,11 +258,16 @@ def render_settings_module(project_name: str, package_name: str) -> str:
     )
 
 
-def render_cli_module(project_name: str, package_name: str) -> str:
+def render_cli_module(
+    project_name: str,
+    package_name: str,
+    *,
+    future_annotations: bool = True,
+) -> str:
     """Render a lean, strictly typed Typer + Rich CLI entrypoint."""
     return (
         f'"""Command-line interface for `{project_name}`."""\n\n'
-        "from __future__ import annotations\n\n"
+        f"{_future_header(future_annotations)}"
         "import typer\n"
         "from rich.console import Console\n\n"
         f"from {package_name} import __version__\n\n"
@@ -263,11 +287,15 @@ def render_cli_module(project_name: str, package_name: str) -> str:
     )
 
 
-def render_api_module(project_name: str) -> str:
+def render_api_module(
+    project_name: str,
+    *,
+    future_annotations: bool = True,
+) -> str:
     """Render a cozy, strictly typed FastAPI starter app."""
     return (
         f'"""HTTP API entrypoint for `{project_name}`."""\n\n'
-        "from __future__ import annotations\n\n"
+        f"{_future_header(future_annotations)}"
         "from fastapi import FastAPI\n\n"
         f'app = FastAPI(title="{project_name}")\n\n\n'
         '@app.get("/health")\n'
@@ -277,11 +305,18 @@ def render_api_module(project_name: str) -> str:
     )
 
 
-def render_smoke_test(project_name: str, package_name: str, profile: Profile) -> str:
+def render_smoke_test(
+    project_name: str,
+    package_name: str,
+    profile: Profile,
+    *,
+    future_annotations: bool = True,
+) -> str:
     """Render one real behavioral smoke test for the chosen profile."""
+    future = _future_header(future_annotations)
     if profile == "cli":
         return (
-            "from __future__ import annotations\n\n"
+            f"{future}"
             "from typer.testing import CliRunner\n\n"
             f"from {package_name} import __version__\n"
             f"from {package_name}.cli import app\n\n"
@@ -293,7 +328,7 @@ def render_smoke_test(project_name: str, package_name: str, profile: Profile) ->
         )
     if profile == "api":
         return (
-            "from __future__ import annotations\n\n"
+            f"{future}"
             "from fastapi.testclient import TestClient\n\n"
             f"from {package_name}.api import app\n\n\n"
             "def test_health_endpoint_returns_ok() -> None:\n"
@@ -303,9 +338,48 @@ def render_smoke_test(project_name: str, package_name: str, profile: Profile) ->
             '    assert response.json() == {"status": "ok"}\n'
         )
     return (
-        "from __future__ import annotations\n\n"
+        f"{future}"
         f"import {package_name}\n\n\n"
         "def test_package_exposes_version() -> None:\n"
         f"    assert isinstance({package_name}.__version__, str)\n"
         f"    assert {package_name}.__version__\n"
+    )
+
+
+def render_startup_test(
+    package_name: str,
+    profile: Profile,
+    *,
+    future_annotations: bool = True,
+) -> str:
+    """Render a deterministic `sys.modules` startup-budget test for leaf imports."""
+    forbidden: dict[Profile, tuple[str, ...]] = {
+        "lib": (),
+        "cli": ("typer", "rich", "pydantic_settings"),
+        "api": ("fastapi", "uvicorn", "pydantic_settings"),
+    }
+    mods = ", ".join(f'"{mod}"' for mod in forbidden[profile])
+    future = _future_header(future_annotations)
+    return (
+        '"""Deterministic `sys.modules` startup-budget test."""\n\n'
+        f"{future}"
+        "import json\n"
+        "import subprocess\n"
+        "import sys\n\n"
+        f"_FORBIDDEN_ON_LEAF_IMPORT = ({mods})\n\n\n"
+        "def test_leaf_package_import_stays_lazy() -> None:\n"
+        "    proc = subprocess.run(\n"
+        "        [\n"
+        "            sys.executable,\n"
+        '            "-c",\n'
+        f'            "import json, sys, {package_name}; "\n'
+        '            "print(json.dumps(sorted(sys.modules)))",\n'
+        "        ],\n"
+        "        text=True,\n"
+        "        capture_output=True,\n"
+        "        check=True,\n"
+        "    )\n"
+        "    loaded = set(json.loads(proc.stdout))\n"
+        "    eager = [mod for mod in _FORBIDDEN_ON_LEAF_IMPORT if mod in loaded]\n"
+        '    assert eager == [], f"Leaf import eagerly loaded: {eager}"\n'
     )

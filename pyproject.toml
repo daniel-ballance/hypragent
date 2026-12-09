@@ -20,11 +20,13 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "deptry>=0.23.0",
     "hypothesis>=6.100.0",
     "pytest>=8.3.0",
     "ruff>=0.15.0",
     "rumdl>=0.4.0",
     "ty>=1.0.0",
+    "vulture>=2.14",
 ]
 
 [tool.ruff]
@@ -74,6 +76,13 @@ disable = ["MD013"]
 
 [tool.rumdl.MD029]
 style = "ordered"
+
+[tool.deptry]
+known_first_party = ["hypragent"]
+
+[tool.vulture]
+min_confidence = 80
+paths = ["src"]
 
 [tool.hypragent]
 stacks = ["python"]

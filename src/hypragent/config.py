@@ -66,6 +66,16 @@ class CommitsConfig(BaseModel):
     rewrite_revert_hook: bool = True
 
 
+class PackageIndexConfig(BaseModel):
+    """Generic custom Python package index written to `[[tool.uv.index]]`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = "custom"
+    url: str
+    default: bool = True
+
+
 class HypragentConfig(BaseModel):
     """Top-level `[tool.hypragent]` configuration loaded from `pyproject.toml`."""
 
@@ -73,6 +83,7 @@ class HypragentConfig(BaseModel):
 
     stacks: list[Stack] = Field(default_factory=default_stacks)
     web_framework: WebFramework | None = None
+    index: PackageIndexConfig | None = None
     vscode: VSCodeConfig = Field(default_factory=VSCodeConfig)
     commits: CommitsConfig = Field(default_factory=CommitsConfig)
 

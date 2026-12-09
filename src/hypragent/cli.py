@@ -12,7 +12,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from hypragent import __version__
-from hypragent.config import Stack, load_config
+from hypragent.config import PackageIndexConfig, Stack, load_config
 from hypragent.fs import format_json
 from hypragent.hooks import check_hooks, sync_hooks
 from hypragent.vscode import check_vscode, sync_vscode
@@ -105,16 +105,34 @@ def init(
     python: Annotated[
         str | None, typer.Option("--python", help="Python version passed to `uv init`.")
     ] = None,
+    index_url: Annotated[
+        str | None,
+        typer.Option(
+            "--index-url",
+            help="Custom package index URL written to `[[tool.uv.index]]`.",
+        ),
+    ] = None,
+    index_name: Annotated[
+        str,
+        typer.Option(
+            "--index-name",
+            help="Name for the custom `[[tool.uv.index]]` entry.",
+        ),
+    ] = "custom",
     with_db: Annotated[
         bool,
         typer.Option("--with-db", help="Include SQLModel in project dependencies."),
     ] = False,
     ci: Annotated[
-        bool,
+        bool | None,
         typer.Option(
-            "--ci/--no-ci", help="Seed `.github/workflows/ci.yml` when absent."
+            "--ci/--no-ci",
+            help=(
+                "Seed `.github/workflows/ci.yml` "
+                "(auto: only with a github.com remote and public PyPI)."
+            ),
         ),
-    ] = True,
+    ] = None,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Preview changes without modifying disk.")
     ] = False,
@@ -136,6 +154,12 @@ def init(
         if extra.value not in stacks:
             stacks.append(extra.value)
 
+    index_cfg = (
+        PackageIndexConfig(name=index_name, url=index_url)
+        if index_url is not None and index_url != ""
+        else None
+    )
+
     try:
         result = init_project(
             InitOptions(
@@ -147,6 +171,7 @@ def init(
                     web_framework.value if web_framework is not None else None
                 ),
                 python_version=python,
+                index=index_cfg,
                 with_ci=ci,
                 with_db=with_db,
                 dry_run=dry_run,

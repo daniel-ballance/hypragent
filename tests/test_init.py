@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 from typer.testing import CliRunner
 
 from hypragent.cli import app
-from hypragent.config import Profile, load_config
+from hypragent.config import PackageIndexConfig, Profile, load_config
 from hypragent.init_project import InitOptions, init_project, merge_pyproject_toml
 from hypragent.vscode import check_vscode
 
@@ -182,6 +182,7 @@ def test_greenfield_cli_init_composes_with_uv_and_is_idempotent(tmp_path: Path) 
         InitOptions(
             target_dir=target,
             profile="cli",
+            with_ci=True,
             verify=False,
         )
     )
@@ -215,14 +216,19 @@ def test_greenfield_cli_init_composes_with_uv_and_is_idempotent(tmp_path: Path) 
     assert (target / "src" / "cool_cli" / "cli.py").is_file()
     assert (target / "src" / "cool_cli" / "settings.py").is_file()
     assert (target / "tests" / "test_smoke.py").is_file()
+    assert (target / "tests" / "test_startup.py").is_file()
     assert not (target / ".rumdl.toml").exists()
 
     parsed = tomllib.loads((target / "pyproject.toml").read_text(encoding="utf-8"))
     assert parsed["project"]["scripts"]["cool-cli"] == "cool_cli.cli:app"
+    assert parsed["tool"]["deptry"]["known_first_party"] == ["cool_cli"]
+    assert parsed["tool"]["vulture"]["min_confidence"] == 80
     assert check_vscode(target, load_config(target)) == []
 
     # Running init again acts as a no-op brownfield check.
-    second = init_project(InitOptions(target_dir=target, profile="cli", verify=False))
+    second = init_project(
+        InitOptions(target_dir=target, profile="cli", with_ci=True, verify=False)
+    )
     assert second.mode == "brownfield"
     assert all(a.kind in {"unchanged", "skipped_existing"} for a in second.actions)
 
@@ -326,3 +332,74 @@ def test_init_skips_shared_hooks_path_when_multiple_worktrees_exist(
     )
     assert cfg.returncode != 0
     assert (sibling_wt / ".githooks" / "commit-msg").is_file()
+
+
+def test_generic_package_index_option_and_auto_ci_skip(tmp_path: Path) -> None:
+    target = tmp_path / "private-pkg"
+    idx = PackageIndexConfig(
+        name="internal",
+        url="https://packages.example.com/simple/",
+        default=True,
+    )
+    result = init_project(
+        InitOptions(
+            target_dir=target,
+            profile="lib",
+            index=idx,
+            verify=False,
+        )
+    )
+    assert not (target / ".github" / "workflows" / "ci.yml").exists()
+    assert any("ci.yml" in note for note in result.notes)
+
+    parsed = tomllib.loads((target / "pyproject.toml").read_text(encoding="utf-8"))
+    uv_indexes = parsed["tool"]["uv"]["index"]
+    assert len(uv_indexes) == 1
+    assert uv_indexes[0] == {
+        "name": "internal",
+        "url": "https://packages.example.com/simple/",
+        "default": True,
+    }
+    assert parsed["tool"]["hypragent"]["index"]["url"] == idx.url
+
+    # Re-running init does not duplicate [[tool.uv.index]].
+    second = init_project(InitOptions(target_dir=target, profile="lib", verify=False))
+    assert second.mode == "brownfield"
+    parsed_again = tomllib.loads(
+        (target / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    assert len(parsed_again["tool"]["uv"]["index"]) == 1
+
+
+def test_python_314_templates_omit_future_annotations(tmp_path: Path) -> None:
+    py314 = tmp_path / "modern-cli"
+    init_project(
+        InitOptions(
+            target_dir=py314,
+            profile="cli",
+            python_version="3.14",
+            verify=False,
+        )
+    )
+    for rel in (
+        "src/modern_cli/__init__.py",
+        "src/modern_cli/cli.py",
+        "src/modern_cli/settings.py",
+        "tests/test_smoke.py",
+        "tests/test_startup.py",
+    ):
+        text = (py314 / rel).read_text(encoding="utf-8")
+        assert "from __future__ import annotations" not in text
+
+    py312 = tmp_path / "compat-cli"
+    init_project(
+        InitOptions(
+            target_dir=py312,
+            profile="cli",
+            python_version="3.12",
+            verify=False,
+        )
+    )
+    assert "from __future__ import annotations" in (
+        py312 / "src/compat_cli/cli.py"
+    ).read_text(encoding="utf-8")

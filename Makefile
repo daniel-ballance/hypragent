@@ -37,6 +37,8 @@ check: ## Run full Stage 1 verification gate
 	$(UV) run ruff format --check .
 	$(UV) run ruff check .
 	$(UV) run ty check
+	$(UV) run deptry src
+	$(UV) run vulture
 	$(UV) run rumdl check .
 	$(UV) run pytest
 	$(UV) run hypragent vscode check
