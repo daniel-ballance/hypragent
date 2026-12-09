@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from hypragent.config import Profile, Stack
+from hypragent.config import Profile, Stack, has_typescript_stack
 
 
 def _future_header(future_annotations: bool) -> str:
@@ -25,13 +25,19 @@ def render_gitignore(stacks: list[Stack]) -> str:
     ]
     if "rust-pyo3" in stacks:
         lines.extend(["", "# Rust", "target/"])
-    if "typescript-web" in stacks:
-        lines.extend(["", "# Web", "node_modules/", ".vite/"])
+    if has_typescript_stack(stacks):
+        lines.extend(["", "# TypeScript / Web", "node_modules/", ".vite/"])
     lines.extend(["", "# OS / editor local state", ".DS_Store", "*.swp", ""])
     return "\n".join(lines)
 
 
-def render_readme_md(project_name: str, package_name: str, profile: Profile) -> str:
+def render_readme_md(
+    project_name: str,
+    package_name: str,
+    profile: Profile,
+    *,
+    web_dir: str | None = None,
+) -> str:
     """Render a concise, `rumdl`-clean starter `README.md`."""
     run_hint = {
         "lib": (
@@ -41,6 +47,17 @@ def render_readme_md(project_name: str, package_name: str, profile: Profile) -> 
         "cli": f"uv run {project_name} --help",
         "api": f"uv run uvicorn {package_name}.api:app --reload",
     }[profile]
+    web_sync = f"pnpm --dir {web_dir} install\n" if web_dir is not None else ""
+    web_verify = (
+        f"pnpm --dir {web_dir} run fmt:check\n"
+        f"pnpm --dir {web_dir} run lint\n"
+        f"pnpm --dir {web_dir} run check\n"
+        f"pnpm --dir {web_dir} run deadcode\n"
+        f"pnpm --dir {web_dir} test\n"
+        f"pnpm --dir {web_dir} run build\n"
+        if web_dir is not None
+        else ""
+    )
     return (
         f"# {project_name}\n\n"
         "Bootstrapped with `hypragent` using strict, cozy Python defaults "
@@ -48,6 +65,7 @@ def render_readme_md(project_name: str, package_name: str, profile: Profile) -> 
         "## Quickstart\n\n"
         "```bash\n"
         "uv sync\n"
+        f"{web_sync}"
         f"{run_hint}\n"
         "```\n\n"
         "## Verification\n\n"
@@ -59,11 +77,18 @@ def render_readme_md(project_name: str, package_name: str, profile: Profile) -> 
         "uv run vulture\n"
         "uv run rumdl check .\n"
         "uv run pytest\n"
+        f"{web_verify}"
         "```\n"
     )
 
 
-def render_agents_md(project_name: str, package_name: str, profile: Profile) -> str:
+def render_agents_md(
+    project_name: str,
+    package_name: str,
+    profile: Profile,
+    *,
+    web_dir: str | None = None,
+) -> str:
     """Render a lean, high-signal starter `AGENTS.md`."""
     layout_lines = [
         f"- `src/{package_name}/__init__.py` — Leaf package entrypoint (lazy imports).",
@@ -81,6 +106,11 @@ def render_agents_md(project_name: str, package_name: str, profile: Profile) -> 
         )
         layout_lines.append(
             f"- `src/{package_name}/settings.py` — Centralized `pydantic-settings`."
+        )
+    if web_dir is not None:
+        layout_lines.append(
+            f"- `{web_dir}/` — Companion TypeScript package (`package.json`, "
+            "`tsconfig.json`, `vite.config.ts`)."
         )
     layout_lines.extend(
         [
@@ -128,12 +158,26 @@ def render_agents_md(project_name: str, package_name: str, profile: Profile) -> 
     )
 
 
-def render_makefile(project_name: str) -> str:
+def render_makefile(project_name: str, *, web_dir: str | None = None) -> str:
     """Render a self-documenting `Makefile` delegating hooks and commits to CLI."""
+    pnpm_var = "PNPM ?= pnpm\n" if web_dir is not None else ""
+    web_sync = f"\t$(PNPM) --dir {web_dir} install\n" if web_dir is not None else ""
+    web_fmt = f"\t$(PNPM) --dir {web_dir} run fmt\n" if web_dir is not None else ""
+    web_check = (
+        f"\t$(PNPM) --dir {web_dir} run fmt:check\n"
+        f"\t$(PNPM) --dir {web_dir} run lint\n"
+        f"\t$(PNPM) --dir {web_dir} run check\n"
+        f"\t$(PNPM) --dir {web_dir} run deadcode\n"
+        f"\t$(PNPM) --dir {web_dir} test\n"
+        f"\t$(PNPM) --dir {web_dir} run build\n"
+        if web_dir is not None
+        else ""
+    )
     return (
         "SHELL := /usr/bin/env bash\n"
         ".DEFAULT_GOAL := help\n\n"
         "UV ?= uv\n"
+        f"{pnpm_var}"
         "HYPRAGENT ?= hypragent\n"
         "PYTEST_ARGS ?=\n"
         "COMMIT_BASE ?=\n\n"
@@ -147,14 +191,16 @@ def render_makefile(project_name: str) -> str:
         "$$1, $$2 } \\\n"
         '\t\tEND { printf "\\n" }\' $(MAKEFILE_LIST)\n\n'
         "##@ Setup\n"
-        "sync: ## Sync Python dependencies with uv\n"
-        "\t$(UV) sync\n\n"
+        "sync: ## Sync dependencies\n"
+        "\t$(UV) sync\n"
+        f"{web_sync}\n"
         "hooks: ## Sync and activate managed git hooks (.githooks/)\n"
         "\t$(HYPRAGENT) hooks sync\n\n"
         "##@ Verify & Format\n"
-        "fmt: ## Auto-format Python and Markdown files\n"
+        "fmt: ## Auto-format source and Markdown files\n"
         "\t$(UV) run ruff format .\n"
         "\t$(UV) run ruff check --fix .\n"
+        f"{web_fmt}"
         "\t$(UV) run rumdl fmt .\n\n"
         'test: ## Run pytest suite (override via PYTEST_ARGS="-k ...")\n'
         "\t$(UV) run pytest $(PYTEST_ARGS)\n\n"
@@ -169,12 +215,38 @@ def render_makefile(project_name: str) -> str:
         "\t$(UV) run vulture\n"
         "\t$(UV) run rumdl check .\n"
         "\t$(UV) run pytest\n"
+        f"{web_check}"
         "\tgit diff --check\n"
     )
 
 
-def render_ci_workflow() -> str:
+def render_ci_workflow(*, web_dir: str | None = None) -> str:
     """Render a fast GitHub Actions Stage 1 verification workflow."""
+    web_setup = (
+        "\n"
+        "      - name: Install pnpm\n"
+        "        uses: pnpm/action-setup@v4\n\n"
+        "      - name: Setup Node.js\n"
+        "        uses: actions/setup-node@v4\n"
+        "        with:\n"
+        "          node-version: '22'\n"
+        "          cache: 'pnpm'\n"
+        f"          cache-dependency-path: {web_dir}/pnpm-lock.yaml\n\n"
+        "      - name: Install TypeScript dependencies\n"
+        f"        run: pnpm --dir {web_dir} install --frozen-lockfile\n"
+        if web_dir is not None
+        else ""
+    )
+    web_checks = (
+        f"          pnpm --dir {web_dir} run fmt:check\n"
+        f"          pnpm --dir {web_dir} run lint\n"
+        f"          pnpm --dir {web_dir} run check\n"
+        f"          pnpm --dir {web_dir} run deadcode\n"
+        f"          pnpm --dir {web_dir} test\n"
+        f"          pnpm --dir {web_dir} run build\n"
+        if web_dir is not None
+        else ""
+    )
     return (
         "name: CI\n\n"
         "on:\n"
@@ -196,7 +268,8 @@ def render_ci_workflow() -> str:
         "        with:\n"
         "          enable-cache: true\n\n"
         "      - name: Sync environment\n"
-        "        run: uv sync\n\n"
+        "        run: uv sync\n"
+        f"{web_setup}\n"
         "      - name: Run static checks and tests\n"
         "        run: |\n"
         "          uv run ruff format --check .\n"
@@ -206,6 +279,7 @@ def render_ci_workflow() -> str:
         "          uv run vulture\n"
         "          uv run rumdl check .\n"
         "          uv run pytest\n"
+        f"{web_checks}"
         "          git diff --check\n\n"
         "      - name: Validate PR commits and title\n"
         "        if: github.event_name == 'pull_request'\n"
@@ -360,6 +434,20 @@ def render_startup_test(
     }
     mods = ", ".join(f'"{mod}"' for mod in forbidden[profile])
     future = _future_header(future_annotations)
+    one_line_cmd = (
+        f'    code = "import json, sys, {package_name}; '
+        'print(json.dumps(sorted(sys.modules)))"\n'
+    )
+    code_stmt = (
+        one_line_cmd
+        if len(one_line_cmd.rstrip("\n")) <= 88
+        else (
+            "    code = (\n"
+            f'        "import json, sys, {package_name}; "\n'
+            '        "print(json.dumps(sorted(sys.modules)))"\n'
+            "    )\n"
+        )
+    )
     return (
         '"""Deterministic `sys.modules` startup-budget test."""\n\n'
         f"{future}"
@@ -368,13 +456,9 @@ def render_startup_test(
         "import sys\n\n"
         f"_FORBIDDEN_ON_LEAF_IMPORT = ({mods})\n\n\n"
         "def test_leaf_package_import_stays_lazy() -> None:\n"
+        f"{code_stmt}"
         "    proc = subprocess.run(\n"
-        "        [\n"
-        "            sys.executable,\n"
-        '            "-c",\n'
-        f'            "import json, sys, {package_name}; "\n'
-        '            "print(json.dumps(sorted(sys.modules)))",\n'
-        "        ],\n"
+        '        [sys.executable, "-c", code],\n'
         "        text=True,\n"
         "        capture_output=True,\n"
         "        check=True,\n"

@@ -16,9 +16,9 @@ Each subcommand maps cleanly to one practice and plugs into the 5-stage [Deliver
 
 | Command | Stage | Status | Responsibility |
 | --- | --- | --- | --- |
-| `hypragent init` | Bootstrap | **Implemented** | Composes on `uv init` (greenfield) or adopts an existing repo (brownfield) with consolidated `pyproject.toml`, `.vscode/` parity, managed hooks, `Makefile`, lean `AGENTS.md`, and optional CI/verification. |
-| `hypragent vscode` | Stage 1 | **Implemented** | `sync` generates/updates `.vscode/{settings,extensions}.json`; `check` fails CI/gates if editor settings drifted from `pyproject.toml`. |
-| `hypragent commits` | Stage 1 | **Implemented** | Canonical Conventional Commits 1.0.0 + `[tool.hypragent.commits]` validator (`check --file/--message/--range`, `prepare` for `git revert` rewrites). |
+| `hypragent init` | Bootstrap | **Implemented** | Bootstraps greenfield Python (`uv init`) or TypeScript (`--stack typescript`, `--profile lib\|cli\|api`, optional `--web-framework react\|svelte`), full-stack Python + TypeScript (`--with typescript`), or adopts brownfield repos with consolidated config, `.vscode/` parity, managed hooks, `Makefile`, and lean `AGENTS.md`. |
+| `hypragent vscode` | Stage 1 | **Implemented** | `sync` generates/updates `.vscode/{settings,extensions}.json`; `check` fails CI/gates if editor settings drifted from `pyproject.toml` or `package.json`. |
+| `hypragent commits` | Stage 1 | **Implemented** | Canonical Conventional Commits 1.0.0 + policy validator (`[tool.hypragent.commits]` or `package.json["hypragent"]["commits"]`: `check --file/--message/--range`, `prepare` for `git revert` rewrites). |
 | `hypragent hooks` | Stage 1 | **Implemented** | `sync` writes thin `.githooks/{commit-msg,prepare-commit-msg}` wrappers and sets `core.hooksPath` safely; `check` detects hook drift. |
 | `hypragent deps` | Stage 0 | *Planned* | Read-only PyPI latest-GA check, OSV vulnerability scan, `uv lock --upgrade --dry-run` downgrade/warning detector, and automatic join against active `SHIM(...)` tags. |
 | `hypragent shims` | Stage 0 / 1 | *Planned* | Live index of `SHIM(<pkg>):` tags; validates `Remove when:` notes, `_shims/` quarantine, and tagged escape hatches (`object.__setattr__` / monkeypatches). |
@@ -48,7 +48,7 @@ Instead of copying 600-line custom hygiene scripts across repositories, each rep
 
 ```toml
 [tool.hypragent]
-stacks = ["python"] # optional: "rust-pyo3", "typescript-web"
+stacks = ["python"] # optional: "rust-pyo3", "typescript" (alias: "typescript-web")
 ratchet_file = ".hypragent/ratchet.json"
 
 [tool.hypragent.caps]
@@ -92,7 +92,7 @@ When `hypragent vscode sync` runs on a Python project, it writes workspace-relat
 - **Recommended extensions (`.vscode/extensions.json`):**
   - Core Python + Docs: `ms-python.python`, `charliermarsh.ruff`, `astral-sh.ty`, `rvben.rumdl`, `tamasfe.even-better-toml`
   - Added automatically when `rust-pyo3` is enabled: `rust-lang.rust-analyzer`
-  - Added automatically when `typescript-web` is enabled: `oxc.oxc-vscode`, plus `svelte.svelte-vscode` for Svelte workspaces
+  - Added automatically when `typescript` (or `typescript-web`) is enabled: `oxc.oxc-vscode`, plus `svelte.svelte-vscode` for Svelte workspaces
 - **Workspace settings (`.vscode/settings.json`) for Python + Markdown:**
 
 ```json

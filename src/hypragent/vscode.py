@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from hypragent.config import HypragentConfig
+from hypragent.config import HypragentConfig, has_typescript_stack
 from hypragent.fs import atomic_write_text, format_json, read_json_object
 
 PlanStatus = Literal["create", "update", "unchanged"]
@@ -39,18 +39,26 @@ def desired_extensions(config: HypragentConfig) -> list[str]:
     if "rust-pyo3" in config.stacks:
         add("rust-lang.rust-analyzer")
 
-    if "typescript-web" in config.stacks:
+    if has_typescript_stack(config.stacks):
         add("oxc.oxc-vscode")
         if config.web_framework == "svelte":
             add("svelte.svelte-vscode")
 
     add("rvben.rumdl")
-    add("tamasfe.even-better-toml")
+    if "python" in config.stacks or "rust-pyo3" in config.stacks:
+        add("tamasfe.even-better-toml")
 
     for extra in config.vscode.extra_recommendations:
         add(extra)
 
     return ordered
+
+
+def _ts_sdk_path(web_dir: str) -> str:
+    cleaned = web_dir.strip().strip("/")
+    if not cleaned or cleaned == ".":
+        return "node_modules/typescript/lib"
+    return f"{cleaned}/node_modules/typescript/lib"
 
 
 def desired_settings(config: HypragentConfig) -> dict[str, object]:
@@ -98,19 +106,35 @@ def desired_settings(config: HypragentConfig) -> dict[str, object]:
             }
         )
 
-    if "typescript-web" in config.stacks:
+    if has_typescript_stack(config.stacks):
         oxc_actions: dict[str, object] = {"source.fixAll.oxc": "always"}
+        oxc_code_block: dict[str, object] = {
+            "editor.defaultFormatter": "oxc.oxc-vscode",
+            "editor.formatOnSave": True,
+            "editor.codeActionsOnSave": dict(oxc_actions),
+        }
         settings.update(
             {
+                "typescript.tsdk": _ts_sdk_path(config.web_dir),
                 "oxc.typeAware": True,
-                "[typescript]": {"editor.codeActionsOnSave": dict(oxc_actions)},
-                "[typescriptreact]": {"editor.codeActionsOnSave": dict(oxc_actions)},
-                "[javascript]": {"editor.codeActionsOnSave": dict(oxc_actions)},
+                "[typescript]": dict(oxc_code_block),
+                "[typescriptreact]": dict(oxc_code_block),
+                "[javascript]": dict(oxc_code_block),
+                "[javascriptreact]": dict(oxc_code_block),
+                "[json]": {
+                    "editor.defaultFormatter": "oxc.oxc-vscode",
+                    "editor.formatOnSave": True,
+                },
+                "[css]": {
+                    "editor.defaultFormatter": "oxc.oxc-vscode",
+                    "editor.formatOnSave": True,
+                },
             }
         )
         if config.web_framework == "svelte":
             settings["[svelte]"] = {
                 "editor.defaultFormatter": "svelte.svelte-vscode",
+                "editor.formatOnSave": True,
                 "editor.codeActionsOnSave": dict(oxc_actions),
             }
 
@@ -120,7 +144,8 @@ def desired_settings(config: HypragentConfig) -> dict[str, object]:
         "editor.codeActionsOnSave": {"source.fixAll.rumdl": "explicit"},
         "files.trimTrailingWhitespace": False,
     }
-    settings["[toml]"] = {"editor.formatOnSave": True}
+    if "python" in config.stacks or "rust-pyo3" in config.stacks:
+        settings["[toml]"] = {"editor.formatOnSave": True}
 
     if config.vscode.extra_settings:
         settings = merge_settings(settings, config.vscode.extra_settings)

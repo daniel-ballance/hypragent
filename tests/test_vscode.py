@@ -32,7 +32,7 @@ _USER_KEYS = st.text(
 
 _JSON_SCALARS = st.one_of(st.booleans(), st.integers(-1000, 1000), st.text(max_size=20))
 _STACK_SUBSETS = st.lists(
-    st.sampled_from(["python", "rust-pyo3", "typescript-web"]),
+    st.sampled_from(["python", "rust-pyo3", "typescript", "typescript-web"]),
     min_size=1,
     unique=True,
 )
@@ -188,3 +188,39 @@ def test_vscode_check_rejects_invalid_hypragent_config(tmp_path: Path) -> None:
     )
     result = runner.invoke(app, ["vscode", "check", str(tmp_path)])
     assert result.exit_code == 2
+
+
+def test_vscode_sync_supports_standalone_package_json_and_web_dir(
+    tmp_path: Path,
+) -> None:
+    ts_only = tmp_path / "ts-only"
+    ts_only.mkdir()
+    (ts_only / "package.json").write_text(
+        json.dumps({"name": "ts-only", "hypragent": {"stacks": ["typescript"]}}),
+        encoding="utf-8",
+    )
+    res = runner.invoke(app, ["vscode", "sync", str(ts_only)])
+    assert res.exit_code == 0, res.output
+    ts_settings = json.loads(
+        (ts_only / ".vscode" / "settings.json").read_text(encoding="utf-8")
+    )
+    assert ts_settings["typescript.tsdk"] == "node_modules/typescript/lib"
+    assert "[toml]" not in ts_settings
+    ts_exts = json.loads(
+        (ts_only / ".vscode" / "extensions.json").read_text(encoding="utf-8")
+    )
+    assert "tamasfe.even-better-toml" not in ts_exts["recommendations"]
+
+    fullstack = tmp_path / "fullstack"
+    fullstack.mkdir()
+    (fullstack / "pyproject.toml").write_text(
+        '[tool.hypragent]\nstacks = ["python", "typescript"]\nweb_dir = "web"\n',
+        encoding="utf-8",
+    )
+    res_full = runner.invoke(app, ["vscode", "sync", str(fullstack)])
+    assert res_full.exit_code == 0, res_full.output
+    full_settings = json.loads(
+        (fullstack / ".vscode" / "settings.json").read_text(encoding="utf-8")
+    )
+    assert full_settings["typescript.tsdk"] == "web/node_modules/typescript/lib"
+    assert "[toml]" in full_settings

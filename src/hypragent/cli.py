@@ -18,6 +18,14 @@ from hypragent.hooks import check_hooks, sync_hooks
 from hypragent.vscode import check_vscode, sync_vscode
 
 
+class PrimaryStackChoice(StrEnum):
+    """CLI choices for `--stack`."""
+
+    AUTO = "auto"
+    PYTHON = "python"
+    TYPESCRIPT = "typescript"
+
+
 class ProfileChoice(StrEnum):
     """CLI choices for `--profile`."""
 
@@ -27,9 +35,10 @@ class ProfileChoice(StrEnum):
 
 
 class StackChoice(StrEnum):
-    """CLI choices for repeatable `--with` stack options."""
+    """CLI choices for repeatable `--with` companion stack options."""
 
     RUST_PYO3 = "rust-pyo3"
+    TYPESCRIPT = "typescript"
     TYPESCRIPT_WEB = "typescript-web"
 
 
@@ -50,7 +59,10 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 vscode_app = typer.Typer(
-    help="Keep `.vscode/` workspace config in strict parity with `pyproject.toml`.",
+    help=(
+        "Keep `.vscode/` workspace config in strict parity with `pyproject.toml` "
+        "or `package.json`."
+    ),
     add_completion=False,
     no_args_is_help=True,
 )
@@ -82,8 +94,15 @@ def version() -> None:
 def init(
     path: Annotated[Path, typer.Argument(help="Target project directory.")] = Path("."),
     name: Annotated[
-        str | None, typer.Option("--name", help="Explicit project distribution name.")
+        str | None, typer.Option("--name", help="Explicit project package name.")
     ] = None,
+    stack: Annotated[
+        PrimaryStackChoice,
+        typer.Option(
+            "--stack",
+            help="Primary stack: auto (detect), python, or typescript.",
+        ),
+    ] = PrimaryStackChoice.AUTO,
     profile: Annotated[
         ProfileChoice,
         typer.Option("--profile", help="Starter profile: lib, cli, or api."),
@@ -92,14 +111,17 @@ def init(
         list[StackChoice] | None,
         typer.Option(
             "--with",
-            help="Additional stack layer (repeatable): rust-pyo3, typescript-web.",
+            help=(
+                "Additional companion stack layer (repeatable): "
+                "rust-pyo3, typescript, typescript-web."
+            ),
         ),
     ] = None,
     web_framework: Annotated[
         WebFrameworkChoice | None,
         typer.Option(
             "--web-framework",
-            help="Web framework when using typescript-web: react or svelte.",
+            help="Optional UI framework for TypeScript: react or svelte.",
         ),
     ] = None,
     python: Annotated[
@@ -129,7 +151,7 @@ def init(
             "--ci/--no-ci",
             help=(
                 "Seed `.github/workflows/ci.yml` "
-                "(auto: only with a github.com remote and public PyPI)."
+                "(auto: only with a github.com remote and public packages)."
             ),
         ),
     ] = None,
@@ -139,20 +161,31 @@ def init(
     verify: Annotated[
         bool,
         typer.Option(
-            "--verify/--no-verify", help="Run `uv sync` and Stage 1 checks after init."
+            "--verify/--no-verify",
+            help="Run dependency sync and Stage 1 checks after init.",
         ),
     ] = True,
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit machine-readable JSON output.")
     ] = False,
 ) -> None:
-    """Bootstrap a new project via `uv init` or adopt an existing repo."""
+    """Bootstrap a new Python or TypeScript project, or adopt an existing repo."""
     from hypragent.init_project import InitOptions, init_project
 
-    stacks: list[Stack] = ["python"]
-    for extra in with_stack or []:
-        if extra.value not in stacks:
-            stacks.append(extra.value)
+    stacks: list[Stack]
+    if stack == PrimaryStackChoice.TYPESCRIPT:
+        if with_stack is not None and len(with_stack) > 0:
+            err_console.print(
+                "[red]Error:[/red] `--with` is only supported when Python is the "
+                "primary stack."
+            )
+            raise typer.Exit(code=2)
+        stacks = ["typescript"]
+    else:
+        stacks = ["python"]
+        for extra in with_stack or []:
+            if extra.value not in stacks:
+                stacks.append(extra.value)
 
     index_cfg = (
         PackageIndexConfig(name=index_name, url=index_url)
@@ -165,6 +198,7 @@ def init(
             InitOptions(
                 target_dir=path,
                 name=name,
+                primary_stack=stack.value,
                 profile=profile.value,
                 stacks=stacks,
                 web_framework=(
@@ -249,7 +283,7 @@ def vscode_check(
         bool, typer.Option("--json", help="Emit machine-readable JSON output.")
     ] = False,
 ) -> None:
-    """Exit non-zero if `.vscode/` configuration drifted from `pyproject.toml`."""
+    """Exit non-zero if `.vscode/` drifted from `pyproject.toml` or `package.json`."""
     root = path.resolve()
     try:
         config = load_config(root)

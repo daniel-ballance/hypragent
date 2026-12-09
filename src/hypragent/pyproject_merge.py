@@ -9,7 +9,13 @@ import tomlkit
 from tomlkit.container import Container, OutOfOrderTableProxy
 from tomlkit.items import AbstractTable, AoT, Array
 
-from hypragent.config import PackageIndexConfig, Profile, Stack, WebFramework
+from hypragent.config import (
+    PackageIndexConfig,
+    Profile,
+    Stack,
+    WebFramework,
+    has_typescript_stack,
+)
 
 _REQ_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 _PY_VERSION_RE = re.compile(r"3\.(\d+)")
@@ -276,6 +282,8 @@ def merge_pyproject_toml(
     _set_default(hypr, "stacks", list(stacks))
     if web_framework is not None:
         _set_default(hypr, "web_framework", web_framework)
+    if has_typescript_stack(stacks) and "python" in stacks:
+        _set_default(hypr, "web_dir", "web")
     hypr_vscode = _ensure_table(doc, "tool", "hypragent", "vscode")
     _set_default(hypr_vscode, "sync", True)
 

@@ -1,6 +1,6 @@
-# TypeScript, React Web & Svelte Golden Stack
+# TypeScript Golden Stack (with Optional React & Svelte)
 
-Prioritize fast, strict, low-ceremony tooling that delivers immediate deterministic signal—keeping UI views thin and pushing business logic into pure TypeScript modules that run without a browser.
+Prioritize fast, strict, low-ceremony TypeScript tooling that delivers immediate deterministic signal—whether you are writing a standalone TypeScript library, CLI, or Node service, or layering an optional React or Svelte UI shell on top of pure TypeScript logic cores.
 
 ## Blessed Go-Tos
 
@@ -9,13 +9,15 @@ Prioritize fast, strict, low-ceremony tooling that delivers immediate determinis
 | Package manager & workspaces | `pnpm` (`--frozen-lockfile`) | Mixed `npm`/`yarn`/`pnpm` lockfiles |
 | Bundler & dev server | `vite` | Legacy `webpack` setups |
 | Type checking | `typescript` (`strict: true`) + `svelte-check` (Svelte) / `tsc --noEmit` (React/TS) | Loose `tsconfig` or `any` escape hatches |
+| Formatting | `oxfmt` | Prettier sprawl or formatter conflicts with linters |
 | Linting | `oxlint` (`--deny-warnings`) | Slow multi-plugin ESLint sprawling configs unless a specific rule is missing |
 | Dead code, exports & unused deps | `knip` | Unused components, orphan helpers, stale `package.json` deps |
 | Markdown linting & formatting | `rumdl` | Unlinted docs and agent skill files |
 | Unit, component & bench testing | `vitest` | Slow legacy test runners |
 | Property-based testing | `fast-check` | Hardcoded example-only tests on parsers/reducers |
+| HTTP APIs (standalone TS) | `hono` + `@hono/node-server` | Heavy framework boilerplate with loose typing |
 | Live browser & mobile validation | Playwright (Chromium + WebKit) + real iOS Simulators | Relying solely on jsdom / happy-dom |
-| Web frameworks | **React Web** or **Svelte 5** (runes)—pick one per app | Mixing UI frameworks inside one app |
+| Optional web UI frameworks | **React Web** or **Svelte 5** (runes)—optional; pick at most one per app | Requiring a UI framework for pure TS packages, or mixing frameworks inside one app |
 
 ## TypeScript & Web-Specific "What" Invariants
 

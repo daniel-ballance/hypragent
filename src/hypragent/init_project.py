@@ -18,10 +18,17 @@ from hypragent.config import (
     Stack,
     WebFramework,
     default_stacks,
+    has_typescript_stack,
     load_config,
 )
 from hypragent.fs import atomic_write_text
 from hypragent.hooks import check_hooks, sync_hooks
+from hypragent.init_ts import (
+    ActionKind,
+    init_standalone_typescript,
+    init_ts_package,
+    verify_ts_package,
+)
 from hypragent.pyproject_merge import (
     _TABLE_TYPES,
     has_configured_uv_index,
@@ -56,14 +63,7 @@ __all__ = [
     "to_package_name",
 ]
 
-ActionKind = Literal[
-    "created",
-    "updated",
-    "unchanged",
-    "skipped_existing",
-    "would_create",
-    "would_update",
-]
+PrimaryStack = Literal["auto", "python", "typescript"]
 
 
 class InitOptions(BaseModel):
@@ -71,6 +71,7 @@ class InitOptions(BaseModel):
 
     target_dir: Path
     name: str | None = None
+    primary_stack: PrimaryStack = "auto"
     profile: Profile = "lib"
     stacks: list[Stack] = Field(default_factory=default_stacks)
     web_framework: WebFramework | None = None
@@ -218,21 +219,28 @@ def _build_seed_map(
     greenfield: bool,
     seed_ci: bool,
     future_annotations: bool,
+    web_dir: str | None,
 ) -> list[_SeedFile]:
     seeds: list[_SeedFile] = [
         _SeedFile(".gitignore", render_gitignore(options.stacks), overwrite=greenfield),
-        _SeedFile("Makefile", render_makefile(project_name)),
+        _SeedFile("Makefile", render_makefile(project_name, web_dir=web_dir)),
         _SeedFile(
             "AGENTS.md",
-            render_agents_md(project_name, package_name, options.profile),
+            render_agents_md(
+                project_name, package_name, options.profile, web_dir=web_dir
+            ),
         ),
         _SeedFile(
             "README.md",
-            render_readme_md(project_name, package_name, options.profile),
+            render_readme_md(
+                project_name, package_name, options.profile, web_dir=web_dir
+            ),
         ),
     ]
     if seed_ci:
-        seeds.append(_SeedFile(".github/workflows/ci.yml", render_ci_workflow()))
+        seeds.append(
+            _SeedFile(".github/workflows/ci.yml", render_ci_workflow(web_dir=web_dir))
+        )
 
     if greenfield:
         seeds.append(
@@ -333,6 +341,14 @@ def _run_verification(root: Path, config: HypragentConfig) -> list[str]:
     for label, cmd in steps:
         _run_cmd(cmd, cwd=root)
         completed.append(label)
+
+    if has_typescript_stack(config.stacks):
+        web_root = root / config.web_dir
+        if (web_root / "package.json").is_file():
+            prefix = f"{config.web_dir}: " if config.web_dir != "." else ""
+            completed.extend(
+                verify_ts_package(web_root, standalone=False, label_prefix=prefix)
+            )
 
     drift = check_vscode(root, config)
     if drift:
@@ -437,15 +453,84 @@ def _prepare_pyproject(
     return FileAction(path="pyproject.toml", kind="updated"), py_minor, has_idx
 
 
+def _is_standalone_ts(root: Path, options: InitOptions) -> bool:
+    if options.primary_stack == "typescript":
+        return True
+    if options.primary_stack == "python":
+        return False
+    return not (root / "pyproject.toml").is_file() and (root / "package.json").is_file()
+
+
+def _validate_ts_standalone_options(options: InitOptions) -> None:
+    if options.python_version is not None and options.python_version != "":
+        raise ValueError("`--python` is not applicable to standalone TypeScript repos.")
+    if options.index is not None:
+        raise ValueError(
+            "`--index-url` is not applicable to standalone TypeScript repos."
+        )
+    if options.with_db:
+        raise ValueError(
+            "`--with-db` is not applicable to standalone TypeScript repos."
+        )
+    if "rust-pyo3" in options.stacks:
+        raise ValueError(
+            "`--with rust-pyo3` is only supported when Python is the primary stack."
+        )
+
+
+def _resolve_companion_web_dir(
+    root: Path,
+    options: InitOptions,
+    *,
+    greenfield: bool,
+) -> str | None:
+    if not has_typescript_stack(options.stacks):
+        return None
+    if not greenfield:
+        existing_web_dir = load_config(root).web_dir
+        if existing_web_dir and existing_web_dir != ".":
+            return existing_web_dir
+    return "web"
+
+
 def init_project(options: InitOptions) -> InitResult:
-    """Bootstrap a greenfield repo via `uv init` or adopt an existing repo."""
+    """Bootstrap a greenfield Python or TypeScript repo, or adopt an existing repo."""
     root = options.target_dir.resolve()
+    if _is_standalone_ts(root, options):
+        _validate_ts_standalone_options(options)
+        mode, project_name, raw_actions, notes, verified, verify_steps = (
+            init_standalone_typescript(
+                root,
+                name=options.name,
+                profile=options.profile,
+                web_framework=options.web_framework,
+                with_ci=options.with_ci,
+                dry_run=options.dry_run,
+                verify=options.verify,
+            )
+        )
+        return InitResult(
+            mode=mode,
+            project_root=str(root),
+            project_name=project_name,
+            package_name=project_name,
+            actions=[FileAction(path=p, kind=k) for p, k in raw_actions],
+            notes=notes,
+            verified=verified,
+            verify_steps=verify_steps,
+        )
+
+    if options.web_framework is not None and not has_typescript_stack(options.stacks):
+        raise ValueError(
+            "`--web-framework` requires `--stack typescript` (standalone) or "
+            "`--with typescript` (full-stack with Python)."
+        )
+
     greenfield = not (root / "pyproject.toml").is_file()
-    mode: Literal["greenfield", "brownfield"] = (
-        "greenfield" if greenfield else "brownfield"
-    )
+    mode = "greenfield" if greenfield else "brownfield"
     project_name, package_name = _resolve_project_identity(root, options.name)
     effective_index = _resolve_effective_index(root, options)
+    web_dir = _resolve_companion_web_dir(root, options, greenfield=greenfield)
 
     pyproject_action, py_minor, has_custom_index = _prepare_pyproject(
         root,
@@ -467,13 +552,26 @@ def init_project(options: InitOptions) -> InitResult:
             greenfield=greenfield,
             seed_ci=seed_ci,
             future_annotations=py_minor < 14,
+            web_dir=web_dir,
         )
     )
+    if web_dir is not None:
+        _, ts_actions = init_ts_package(
+            root / web_dir,
+            project_name=f"{project_name}-web",
+            profile="lib",
+            framework=options.web_framework,
+            standalone=False,
+            dry_run=options.dry_run,
+            path_prefix=f"{web_dir}/",
+        )
+        actions.extend(FileAction(path=p, kind=k) for p, k in ts_actions)
 
     config = (
         HypragentConfig(
             stacks=list(options.stacks),
             web_framework=options.web_framework,
+            web_dir=web_dir or ".",
             index=effective_index,
         )
         if options.dry_run and greenfield

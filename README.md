@@ -12,7 +12,7 @@ Without clear boundaries and strict feedback loops, agents are entropy multiplie
 
 ## Scope
 
-Language-agnostic principles come first, paired with language-specific golden stacks (**Python**, **Rust via PyO3 + Maturin**, and **TypeScript / React Web / Svelte**), plus workspace-level editor parity (`.vscode/`) so your IDE runs the exact same checks as your agents and CI.
+Language-agnostic principles come first, paired with language-specific golden stacks (**Python**, **Rust via PyO3 + Maturin**, and **TypeScript** with optional **React** or **Svelte**), plus workspace-level editor parity (`.vscode/`) so your IDE runs the exact same checks as your agents and CI.
 
 ## Map
 
@@ -29,7 +29,7 @@ Language-agnostic principles come first, paired with language-specific golden st
 - **Golden Stacks**
   - [Python](docs/stacks/python.md) — Stdlib-first + Astral, Pydantic, and tiangolo defaults.
   - [Rust + PyO3 + Maturin](docs/stacks/rust-pyo3.md) — Narrow, typed FFI seams and strict Rust hygiene when profiling justifies native code.
-  - [TypeScript, React Web & Svelte](docs/stacks/typescript-web.md) — Strict TS, `pnpm`/`vite`/`vitest`/`oxlint`/`knip`/`fast-check`, thin UI shells, and live browser truth.
+  - [TypeScript (with optional React & Svelte)](docs/stacks/typescript-web.md) — Strict standalone TS (`pnpm`/`vite`/`vitest`/`oxlint`/`oxfmt`/`knip`/`fast-check`) plus optional thin React or Svelte UI shells.
 - **Architecture**
   - [Python Toolkit Design](docs/architecture/python-toolkit-design.md) — Bridging from "what" to "how": deterministic CLI engine, portable skills, `[tool.hypragent]` config surface, and `.vscode/` sync.
-  - [Web Toolkit Design](docs/architecture/web-toolkit-design.md) — TypeScript, React Web & Svelte topologies, minimal 3-file web config, cross-stack wire parity, and web `.vscode/` sync.
+  - [TypeScript & Web Toolkit Design](docs/architecture/web-toolkit-design.md) — Standalone pure TypeScript (`lib`/`cli`/`api`), optional React/Svelte web apps, full-stack Python + TypeScript topologies, 3-file TS config, and `.vscode/` sync.
