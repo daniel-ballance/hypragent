@@ -1,0 +1,270 @@
+"""Workspace `.vscode/` parity planner, merger, syncer, and drift checker."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel
+
+from hypragent.config import HypragentConfig
+from hypragent.fs import atomic_write_text, format_json, read_json_object
+
+PlanStatus = Literal["create", "update", "unchanged"]
+
+
+class FilePlan(BaseModel):
+    """Planned state for one managed `.vscode/` file."""
+
+    path: str
+    status: PlanStatus
+    content: str
+    drift_reasons: list[str]
+
+
+def desired_extensions(config: HypragentConfig) -> list[str]:
+    """Compute ordered, deduplicated VS Code extension recommendations for the active stacks."""
+    ordered: list[str] = []
+
+    def add(extension_id: str) -> None:
+        if extension_id not in ordered:
+            ordered.append(extension_id)
+
+    if "python" in config.stacks:
+        add("ms-python.python")
+        add("charliermarsh.ruff")
+        add("astral-sh.ty")
+
+    if "rust-pyo3" in config.stacks:
+        add("rust-lang.rust-analyzer")
+
+    if "typescript-web" in config.stacks:
+        add("oxc.oxc-vscode")
+        if config.web_framework == "svelte":
+            add("svelte.svelte-vscode")
+
+    add("rvben.rumdl")
+    add("tamasfe.even-better-toml")
+
+    for extra in config.vscode.extra_recommendations:
+        add(extra)
+
+    return ordered
+
+
+def desired_settings(config: HypragentConfig) -> dict[str, object]:
+    """Compute hypragent-managed `.vscode/settings.json` keys for the active stacks."""
+    settings: dict[str, object] = {
+        "files.eol": "\n",
+        "files.insertFinalNewline": True,
+        "files.trimTrailingWhitespace": True,
+        "editor.formatOnSave": True,
+    }
+
+    if "python" in config.stacks:
+        settings.update(
+            {
+                "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+                "python.languageServer": "None",
+                "ty.disableLanguageServices": False,
+                "python.testing.pytestEnabled": True,
+                "python.testing.unittestEnabled": False,
+                "[python]": {
+                    "editor.defaultFormatter": "charliermarsh.ruff",
+                    "editor.formatOnSave": True,
+                    "editor.codeActionsOnSave": {
+                        "source.fixAll.ruff": "explicit",
+                        "source.organizeImports.ruff": "explicit",
+                    },
+                },
+            }
+        )
+
+    if "rust-pyo3" in config.stacks:
+        settings.update(
+            {
+                "rust-analyzer.check.command": "clippy",
+                "rust-analyzer.check.extraArgs": ["--all-targets", "--", "-D", "warnings"],
+                "[rust]": {
+                    "editor.defaultFormatter": "rust-lang.rust-analyzer",
+                    "editor.formatOnSave": True,
+                },
+            }
+        )
+
+    if "typescript-web" in config.stacks:
+        oxc_actions: dict[str, object] = {"source.fixAll.oxc": "always"}
+        settings.update(
+            {
+                "oxc.typeAware": True,
+                "[typescript]": {"editor.codeActionsOnSave": dict(oxc_actions)},
+                "[typescriptreact]": {"editor.codeActionsOnSave": dict(oxc_actions)},
+                "[javascript]": {"editor.codeActionsOnSave": dict(oxc_actions)},
+            }
+        )
+        if config.web_framework == "svelte":
+            settings["[svelte]"] = {
+                "editor.defaultFormatter": "svelte.svelte-vscode",
+                "editor.codeActionsOnSave": dict(oxc_actions),
+            }
+
+    settings["[markdown]"] = {
+        "editor.defaultFormatter": "rvben.rumdl",
+        "editor.formatOnSave": True,
+        "editor.codeActionsOnSave": {"source.fixAll.rumdl": "explicit"},
+        "files.trimTrailingWhitespace": False,
+    }
+    settings["[toml]"] = {"editor.formatOnSave": True}
+
+    if config.vscode.extra_settings:
+        settings = merge_settings(settings, config.vscode.extra_settings)
+
+    return settings
+
+
+def merge_settings(
+    existing: dict[str, object],
+    managed: dict[str, object],
+) -> dict[str, object]:
+    """Recursively merge managed keys into existing settings without clobbering user keys."""
+    merged: dict[str, object] = deepcopy(existing)
+    for key, managed_val in managed.items():
+        current_val = merged.get(key)
+        if isinstance(current_val, dict) and isinstance(managed_val, dict):
+            current_dict = {str(k): v for k, v in current_val.items()}
+            managed_dict = {str(k): v for k, v in managed_val.items()}
+            merged[key] = merge_settings(current_dict, managed_dict)
+        else:
+            merged[key] = deepcopy(managed_val)
+    return merged
+
+
+def merge_extensions(
+    existing: dict[str, object],
+    required: list[str],
+) -> dict[str, object]:
+    """Ensure all required extension IDs appear in `recommendations` while preserving extras."""
+    merged: dict[str, object] = deepcopy(existing)
+    raw_recs = existing.get("recommendations")
+    existing_recs = (
+        [item for item in raw_recs if isinstance(item, str)] if isinstance(raw_recs, list) else []
+    )
+
+    combined: list[str] = []
+    for ext in (*required, *existing_recs):
+        if ext not in combined:
+            combined.append(ext)
+
+    merged["recommendations"] = combined
+    return merged
+
+
+def _settings_drift(
+    existing: dict[str, object],
+    managed: dict[str, object],
+    prefix: str = "",
+) -> list[str]:
+    reasons: list[str] = []
+    for key, expected in managed.items():
+        dotted = f"{prefix}.{key}" if prefix else key
+        if key not in existing:
+            reasons.append(f"missing setting `{dotted}`")
+            continue
+        actual = existing[key]
+        if isinstance(expected, dict):
+            if not isinstance(actual, dict):
+                reasons.append(f"setting `{dotted}` should be a JSON object")
+                continue
+            actual_dict = {str(k): v for k, v in actual.items()}
+            expected_dict = {str(k): v for k, v in expected.items()}
+            reasons.extend(_settings_drift(actual_dict, expected_dict, dotted))
+        elif actual != expected:
+            reasons.append(f"setting `{dotted}` is {actual!r}, expected {expected!r}")
+    return reasons
+
+
+def _extensions_drift(existing: dict[str, object], required: list[str]) -> list[str]:
+    raw_recs = existing.get("recommendations")
+    if not isinstance(raw_recs, list):
+        return ["missing `recommendations` list"]
+    present = {item for item in raw_recs if isinstance(item, str)}
+    return [f"missing extension `{ext}`" for ext in required if ext not in present]
+
+
+def plan_vscode_sync(project_root: Path, config: HypragentConfig) -> list[FilePlan]:
+    """Plan deterministic `.vscode/settings.json` and `.vscode/extensions.json` updates."""
+    vscode_dir = project_root / ".vscode"
+    plans: list[FilePlan] = []
+
+    settings_path = vscode_dir / "settings.json"
+    managed_settings = desired_settings(config)
+    if settings_path.is_file():
+        current_settings = read_json_object(settings_path)
+        drift = _settings_drift(current_settings, managed_settings)
+        merged_settings = merge_settings(current_settings, managed_settings)
+        rendered = format_json(merged_settings)
+        current_text = settings_path.read_text(encoding="utf-8")
+        status: PlanStatus = "update" if drift or current_text != rendered else "unchanged"
+    else:
+        drift = ["file does not exist"]
+        rendered = format_json(managed_settings)
+        status = "create"
+    plans.append(
+        FilePlan(
+            path=".vscode/settings.json",
+            status=status,
+            content=rendered,
+            drift_reasons=drift,
+        )
+    )
+
+    ext_path = vscode_dir / "extensions.json"
+    required_exts = desired_extensions(config)
+    if ext_path.is_file():
+        current_exts = read_json_object(ext_path)
+        ext_drift = _extensions_drift(current_exts, required_exts)
+        merged_exts = merge_extensions(current_exts, required_exts)
+        ext_rendered = format_json(merged_exts)
+        ext_current_text = ext_path.read_text(encoding="utf-8")
+        ext_status: PlanStatus = (
+            "update" if ext_drift or ext_current_text != ext_rendered else "unchanged"
+        )
+    else:
+        ext_drift = ["file does not exist"]
+        ext_rendered = format_json({"recommendations": required_exts})
+        ext_status = "create"
+    plans.append(
+        FilePlan(
+            path=".vscode/extensions.json",
+            status=ext_status,
+            content=ext_rendered,
+            drift_reasons=ext_drift,
+        )
+    )
+
+    return plans
+
+
+def sync_vscode(
+    project_root: Path,
+    config: HypragentConfig,
+    *,
+    dry_run: bool = False,
+) -> list[FilePlan]:
+    """Write `.vscode/` parity files unless `dry_run` is True."""
+    plans = plan_vscode_sync(project_root, config)
+    if not dry_run:
+        for plan in plans:
+            if plan.status != "unchanged":
+                atomic_write_text(project_root / plan.path, plan.content)
+    return plans
+
+
+def check_vscode(project_root: Path, config: HypragentConfig) -> list[str]:
+    """Return human-readable drift messages for `.vscode/` files (empty list means in sync)."""
+    issues: list[str] = []
+    for plan in plan_vscode_sync(project_root, config):
+        for reason in plan.drift_reasons:
+            issues.append(f"{plan.path}: {reason}")
+    return issues

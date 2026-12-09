@@ -1,0 +1,176 @@
+"""Behavioral and property-based tests for `.vscode/` parity."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from typer.testing import CliRunner
+
+from hypragent.cli import app
+from hypragent.config import HypragentConfig, Stack, WebFramework
+from hypragent.vscode import (
+    check_vscode,
+    desired_extensions,
+    desired_settings,
+    merge_extensions,
+    merge_settings,
+    sync_vscode,
+)
+
+runner = CliRunner()
+
+_USER_KEYS = st.text(
+    alphabet=st.characters(whitelist_categories=("Ll", "Lu", "Nd"), whitelist_characters="._-"),
+    min_size=1,
+    max_size=24,
+).map(lambda suffix: f"userCustom.{suffix}")
+
+_JSON_SCALARS = st.one_of(st.booleans(), st.integers(-1000, 1000), st.text(max_size=20))
+_STACK_SUBSETS = st.lists(
+    st.sampled_from(["python", "rust-pyo3", "typescript-web"]),
+    min_size=1,
+    unique=True,
+)
+_FRAMEWORKS = st.sampled_from([None, "react", "svelte"])
+
+
+@settings(max_examples=80, deadline=None)
+@given(
+    user_settings=st.dictionaries(_USER_KEYS, _JSON_SCALARS, max_size=8),
+    stacks=_STACK_SUBSETS,
+    framework=_FRAMEWORKS,
+)
+def test_merge_settings_is_idempotent_and_preserves_user_keys(
+    user_settings: dict[str, object],
+    stacks: list[Stack],
+    framework: WebFramework | None,
+) -> None:
+    config = HypragentConfig(stacks=stacks, web_framework=framework)
+    managed = desired_settings(config)
+
+    once = merge_settings(user_settings, managed)
+    twice = merge_settings(once, managed)
+
+    assert twice == once
+    for key, value in user_settings.items():
+        assert once[key] == value
+
+
+@settings(max_examples=80, deadline=None)
+@given(
+    existing_recs=st.lists(
+        st.text(
+            alphabet=st.characters(whitelist_categories=("Ll", "Nd"), whitelist_characters=".-"),
+            min_size=3,
+            max_size=20,
+        ),
+        max_size=10,
+    ),
+    stacks=_STACK_SUBSETS,
+    framework=_FRAMEWORKS,
+)
+def test_merge_extensions_is_idempotent_and_deduplicated(
+    existing_recs: list[str],
+    stacks: list[Stack],
+    framework: WebFramework | None,
+) -> None:
+    config = HypragentConfig(stacks=stacks, web_framework=framework)
+    required = desired_extensions(config)
+    existing: dict[str, object] = {
+        "recommendations": existing_recs,
+        "unwantedRecommendations": ["ms-python.vscode-pylance"],
+    }
+
+    once = merge_extensions(existing, required)
+    twice = merge_extensions(once, required)
+
+    assert twice == once
+    recs = once["recommendations"]
+    assert isinstance(recs, list)
+    assert len(recs) == len(set(recs))
+    assert set(required).issubset(set(recs))
+    assert set(existing_recs).issubset(set(recs))
+    assert once["unwantedRecommendations"] == ["ms-python.vscode-pylance"]
+
+
+def test_vscode_sync_and_check_roundtrip_preserves_unrelated_settings(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.hypragent]\nstacks = ["python", "rust-pyo3", "typescript-web"]\nweb_framework = "svelte"\n',
+        encoding="utf-8",
+    )
+    vscode_dir = tmp_path / ".vscode"
+    vscode_dir.mkdir()
+    (vscode_dir / "settings.json").write_text(
+        json.dumps({"editor.fontSize": 15, "python.languageServer": "Pylance"}),
+        encoding="utf-8",
+    )
+
+    drift_before = runner.invoke(app, ["vscode", "check", str(tmp_path), "--json"])
+    assert drift_before.exit_code == 1
+    drift_payload = json.loads(drift_before.stdout)
+    assert drift_payload["ok"] is False
+    assert any("python.languageServer" in issue for issue in drift_payload["issues"])
+
+    dry = runner.invoke(app, ["vscode", "sync", str(tmp_path), "--dry-run"])
+    assert dry.exit_code == 0
+    # Dry run must not mutate settings or create extensions.json.
+    assert not (vscode_dir / "extensions.json").exists()
+    assert (
+        json.loads((vscode_dir / "settings.json").read_text(encoding="utf-8"))[
+            "python.languageServer"
+        ]
+        == "Pylance"
+    )
+
+    synced = runner.invoke(app, ["vscode", "sync", str(tmp_path)])
+    assert synced.exit_code == 0
+
+    settings_data = json.loads((vscode_dir / "settings.json").read_text(encoding="utf-8"))
+    assert settings_data["editor.fontSize"] == 15
+    assert settings_data["python.languageServer"] == "None"
+    assert settings_data["rust-analyzer.check.command"] == "clippy"
+    assert settings_data["oxc.typeAware"] is True
+    assert settings_data["[svelte]"]["editor.defaultFormatter"] == "svelte.svelte-vscode"
+
+    ext_data = json.loads((vscode_dir / "extensions.json").read_text(encoding="utf-8"))
+    assert {
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "astral-sh.ty",
+        "rust-lang.rust-analyzer",
+        "oxc.oxc-vscode",
+        "svelte.svelte-vscode",
+        "rvben.rumdl",
+        "tamasfe.even-better-toml",
+    }.issubset(set(ext_data["recommendations"]))
+
+    check_after = runner.invoke(app, ["vscode", "check", str(tmp_path)])
+    assert check_after.exit_code == 0
+
+    # Second sync reports unchanged files.
+    second = sync_vscode(
+        tmp_path,
+        HypragentConfig(stacks=["python", "rust-pyo3", "typescript-web"], web_framework="svelte"),
+    )
+    assert all(plan.status == "unchanged" for plan in second)
+    assert (
+        check_vscode(
+            tmp_path,
+            HypragentConfig(
+                stacks=["python", "rust-pyo3", "typescript-web"], web_framework="svelte"
+            ),
+        )
+        == []
+    )
+
+
+def test_vscode_check_rejects_invalid_hypragent_config(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.hypragent]\nunknown_option = true\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["vscode", "check", str(tmp_path)])
+    assert result.exit_code == 2
