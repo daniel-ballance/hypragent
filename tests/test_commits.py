@@ -13,12 +13,9 @@ from hypothesis import strategies as st
 from typer.testing import CliRunner
 
 from hypragent.cli import app
-from hypragent.commits import (
-    check_git_range,
-    cleanup_git_message,
-    validate_commit_message,
-)
+from hypragent.commits import cleanup_git_message, validate_commit_message
 from hypragent.config import CommitsConfig, HypragentConfig
+from hypragent.git_commits import check_git_range
 from hypragent.hooks import check_hooks, sync_hooks
 
 runner = CliRunner()
@@ -142,6 +139,46 @@ def test_long_url_lines_in_body_do_not_trip_line_length() -> None:
         "See https://example.com/" + ("segment/" * 15) + "spec.html\n"
     )
     assert validate_commit_message(msg, _DEFAULT_CFG).ok
+
+
+def test_ordinary_prose_wrapping_onto_breaking_change_passes() -> None:
+    wrapped_mid = (
+        "feat(api): tune timeout\n\n"
+        "This update is intentionally not a\n"
+        "breaking change\n"
+        "for existing clients.\n"
+    )
+    wrapped_end = (
+        "feat(api): tune timeout\n\n"
+        "Clarify that this update is not a\n"
+        "breaking change\n"
+    )
+    assert validate_commit_message(wrapped_mid, _DEFAULT_CFG).ok
+    assert validate_commit_message(wrapped_end, _DEFAULT_CFG).ok
+
+
+def test_forbid_mid_body_breaking_change_is_configurable() -> None:
+    msg = (
+        "feat(api): remove v1\n\n"
+        "BREAKING CHANGE: v1 endpoints removed\n\n"
+        "Migration notes follow.\n"
+    )
+    strict = validate_commit_message(msg, CommitsConfig())
+    assert not strict.ok
+    assert {v.rule for v in strict.violations} == {"policy:mid-body-breaking-change"}
+
+    relaxed = validate_commit_message(
+        msg, CommitsConfig(forbid_mid_body_breaking_change=False)
+    )
+    assert relaxed.ok
+
+
+def test_cli_output_preserves_rule_ids_and_brackets_without_rich_stripping() -> None:
+    msg = "feat: support [beta] flag\nMissing blank line before body\n"
+    res = runner.invoke(app, ["commits", "check", "--message", msg])
+    assert res.exit_code == 1
+    assert "[spec:rule-6]" in res.output
+    assert "[beta]" in res.output
 
 
 def test_autosquash_allowed_in_hook_but_rejected_in_ci_check() -> None:
@@ -283,7 +320,8 @@ def test_real_git_hooks_handle_verbose_custom_comment_merge_revert_and_fixup(
     )
     assert merge_res.returncode == 0, merge_res.stderr
 
-    # 4. Feature branch with `git revert --no-edit` rewrites to spec FAQ format.
+    # 4. Feature branch with `git revert --no-edit` rewrites to spec FAQ format,
+    #    and reverting a revert produces `revert: reapply ...` (not `revert: revert:`).
     assert _git(repo, "checkout", "-b", "revert-branch").returncode == 0
     (repo / "d.txt").write_text("to revert\n", encoding="utf-8")
     assert _git(repo, "add", "d.txt").returncode == 0
@@ -294,6 +332,24 @@ def test_real_git_hooks_handle_verbose_custom_comment_merge_revert_and_fixup(
     revert_msg = _git(repo, "show", "-s", "--format=%B", "HEAD").stdout
     assert revert_msg.startswith("revert: feat: add d\n\n")
     assert f"Refs: {reverted_sha}" in revert_msg
+
+    # Double-revert rewrites cleanly to `revert: reapply ...`.
+    first_revert_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    reapply_res = _git(repo, "revert", "--no-edit", "HEAD")
+    assert reapply_res.returncode == 0, reapply_res.stderr
+    reapply_msg = _git(repo, "show", "-s", "--format=%B", "HEAD").stdout
+    assert reapply_msg.startswith("revert: reapply feat: add d\n\n")
+    assert "revert: revert:" not in reapply_msg
+    assert f"Refs: {first_revert_sha}" in reapply_msg
+
+    # `revert.reference = true` format also rewrites cleanly without placeholder title.
+    assert _git(repo, "config", "revert.reference", "true").returncode == 0
+    ref_revert = _git(repo, "revert", "--no-edit", "HEAD")
+    assert ref_revert.returncode == 0, ref_revert.stderr
+    ref_msg = _git(repo, "show", "-s", "--format=%B", "HEAD").stdout
+    assert ref_msg.startswith("revert: feat: add d\n\n")
+    assert "SAY WHY WE ARE REVERTING" not in ref_msg
+    assert "Refs: " in ref_msg
     assert check_git_range(repo, _DEFAULT_CFG, base="main").ok
 
     # 5. `git commit --fixup` passes hook locally, fails range check before squashing.
@@ -363,3 +419,41 @@ def test_hooks_sync_and_check_detect_content_and_permission_drift(
     res_sync = runner.invoke(app, ["hooks", "sync", str(tmp_path), "--no-activate"])
     assert res_sync.exit_code == 0
     assert runner.invoke(app, ["hooks", "check", str(tmp_path)]).exit_code == 0
+
+
+def test_hook_wrapper_prefers_project_venv_over_global_path(tmp_path: Path) -> None:
+    repo = tmp_path / "locked-repo"
+    _init_git_repo(repo)
+    marker = tmp_path / "invoked.txt"
+
+    venv_bin = repo / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    local_bin = venv_bin / "hypragent"
+    local_bin.write_text(
+        f"#!/usr/bin/env sh\necho 'local-venv' > {marker}\n",
+        encoding="utf-8",
+    )
+    local_bin.chmod(0o755)
+
+    global_bin_dir = tmp_path / "global-bin"
+    global_bin_dir.mkdir()
+    global_bin = global_bin_dir / "hypragent"
+    global_bin.write_text(
+        f"#!/usr/bin/env sh\necho 'global-path' > {marker}\n",
+        encoding="utf-8",
+    )
+    global_bin.chmod(0o755)
+
+    msg_file = tmp_path / "COMMIT_EDITMSG"
+    msg_file.write_text("feat: test hook precedence\n", encoding="utf-8")
+    env = dict(os.environ, PATH=f"{global_bin_dir}:{os.environ.get('PATH', '')}")
+    res = subprocess.run(
+        [str(repo / ".githooks" / "commit-msg"), str(msg_file)],
+        cwd=repo,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert marker.read_text(encoding="utf-8").strip() == "local-venv"

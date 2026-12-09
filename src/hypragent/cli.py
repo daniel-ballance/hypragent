@@ -8,6 +8,7 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from hypragent import __version__
@@ -234,7 +235,7 @@ def vscode_check(
         typer.echo(format_json(payload).rstrip("\n"))
     elif issues:
         for issue in issues:
-            err_console.print(f"[red]DRIFT[/red] {issue}")
+            err_console.print(f"[red]DRIFT[/red] {escape(issue)}")
         err_console.print("Run `hypragent vscode sync` to restore editor parity.")
     else:
         console.print("[green]VS Code workspace configuration is in sync.[/green]")
@@ -311,7 +312,7 @@ def hooks_check(
         typer.echo(format_json(payload).rstrip("\n"))
     elif issues:
         for issue in issues:
-            err_console.print(f"[red]DRIFT[/red] {issue}")
+            err_console.print(f"[red]DRIFT[/red] {escape(issue)}")
         err_console.print("Run `hypragent hooks sync` to restore managed git hooks.")
     else:
         console.print("[green]Managed git hooks are in sync.[/green]")
@@ -368,12 +369,12 @@ def commits_check(
     ] = False,
 ) -> None:
     """Validate commit messages, PR titles, or git commit ranges."""
-    from hypragent.commits import (
+    from hypragent.commits import validate_commit_message
+    from hypragent.git_commits import (
         check_git_range,
         is_git_merge_in_progress,
         resolve_git_comment_prefix,
         should_strip_comments_for_hook,
-        validate_commit_message,
     )
 
     root = path.resolve()
@@ -417,15 +418,13 @@ def commits_check(
                 typer.echo(result.model_dump_json(indent=2))
             elif result.ok:
                 if not hook:
-                    console.print(f"[green]OK[/green] {result.subject}")
+                    console.print(f"[green]OK[/green] {escape(result.subject)}")
             else:
-                err_console.print(
-                    f"[red]INVALID[/red] {result.subject or '<empty message>'}"
-                )
+                subject_label = result.subject or "<empty message>"
+                err_console.print(f"[red]INVALID[/red] {escape(subject_label)}")
                 for violation in result.violations:
-                    err_console.print(
-                        f"  [{violation.kind}:{violation.rule}] {violation.message}"
-                    )
+                    rule_tag = escape(f"[{violation.rule}]")
+                    err_console.print(f"  {rule_tag} {escape(violation.message)}")
             if not result.ok:
                 raise typer.Exit(code=1)
             return
@@ -449,12 +448,11 @@ def commits_check(
             if item.result.ok:
                 continue
             err_console.print(
-                f"[red]INVALID[/red] {item.sha[:10]} {item.result.subject}"
+                f"[red]INVALID[/red] {item.sha[:10]} {escape(item.result.subject)}"
             )
             for violation in item.result.violations:
-                err_console.print(
-                    f"  [{violation.kind}:{violation.rule}] {violation.message}"
-                )
+                rule_tag = escape(f"[{violation.rule}]")
+                err_console.print(f"  {rule_tag} {escape(violation.message)}")
 
     if not range_result.ok:
         raise typer.Exit(code=1)
@@ -470,7 +468,7 @@ def commits_prepare(
     ),
 ) -> None:
     """`prepare-commit-msg` hook handler (rewrites default `git revert` messages)."""
-    from hypragent.commits import prepare_commit_msg_file
+    from hypragent.git_commits import prepare_commit_msg_file
 
     _ = (source, sha)
     root = path.resolve()

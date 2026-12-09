@@ -29,11 +29,16 @@ def _render_wrapper(subcommand_args: str) -> str:
         "#!/usr/bin/env sh\n"
         "# Managed by hypragent (`hypragent hooks sync`). Do not hand-edit.\n"
         "set -eu\n"
+        'repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"\n'
+        'if [ -x "$repo_root/.venv/bin/hypragent" ]; then\n'
+        f'  exec "$repo_root/.venv/bin/hypragent" {subcommand_args}\n'
+        "fi\n"
+        'if [ -f "$repo_root/uv.lock" ] '
+        '&& grep -Fq \'name = "hypragent"\' "$repo_root/uv.lock"; then\n'
+        f"  exec uv run --quiet hypragent {subcommand_args}\n"
+        "fi\n"
         "if command -v hypragent >/dev/null 2>&1; then\n"
         f"  exec hypragent {subcommand_args}\n"
-        "fi\n"
-        'if [ -x ".venv/bin/hypragent" ]; then\n'
-        f"  exec .venv/bin/hypragent {subcommand_args}\n"
         "fi\n"
         f"exec uv run --quiet hypragent {subcommand_args}\n"
     )

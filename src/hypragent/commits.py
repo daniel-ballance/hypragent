@@ -1,16 +1,13 @@
-"""Conventional Commits 1.0.0 parser, validator, git-hook cleanup, and range check."""
+"""Pure Conventional Commits 1.0.0 parser, validator, and cleanup helpers."""
 
 from __future__ import annotations
 
 import re
-import subprocess
-from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from hypragent.config import CommitsConfig
-from hypragent.fs import atomic_write_text
 
 _HEADER_RE = re.compile(
     r"^(?P<type>[A-Za-z][A-Za-z0-9_-]*)"
@@ -22,15 +19,23 @@ _AUTOSQUASH_RE = re.compile(r"^(?:fixup|squash|amend)! .+")
 _SCISSORS_AUTO_RE = re.compile(r"^([^\s]+) -+ >8 -+\s*$")
 _BREAKING_LIKE_RE = re.compile(
     r"^(?P<token>[Bb][Rr][Ee][Aa][Kk][Ii][Nn][Gg][- ][Cc][Hh][Aa][Nn][Gg][Ee])"
-    r"(?P<sep>\s*:\s*|\s+#|\s*$)(?P<rest>.*)$"
+    r"(?P<sep>\s*:\s*|\s+#)(?P<rest>.*)$"
 )
 _FOOTER_TOKEN_RE = re.compile(
     r"^(?P<token>[A-Za-z0-9][A-Za-z0-9-]*)(?P<sep>: | #)(?P<value>.*)$"
 )
 _FOOTER_EMPTY_RE = re.compile(r"^(?P<token>[A-Za-z0-9][A-Za-z0-9-]*)(?P<sep>:| #)\s*$")
-_REVERT_RE = re.compile(
+_REVERT_STD_RE = re.compile(
     r'^Revert "(?P<subject>.+)"\n\n'
-    r"This reverts commit (?P<sha>[0-9a-f]{7,40})\.(?P<tail>.*)$",
+    r"This reverts commit (?P<sha>[0-9a-f]{7,40})"
+    r"(?:, reversing\nchanges made to [0-9a-f]{7,40})?\.(?P<tail>.*)$",
+    re.DOTALL,
+)
+_REVERT_REF_RE = re.compile(
+    r"^[^\n]+ \*\*\* SAY WHY WE ARE REVERTING ON THE TITLE LINE \*\*\*\n\n"
+    r"This reverts commit (?P<sha>[0-9a-f]{7,40}) "
+    r"\((?P<subject>.+), \d{4}-\d{2}-\d{2}\)"
+    r"(?:, reversing\nchanges made to [0-9a-f]{7,40} \([^)]+\))?\.(?P<tail>.*)$",
     re.DOTALL,
 )
 _URL_RE = re.compile(r"https?://\S+")
@@ -53,59 +58,6 @@ class CommitCheckResult(BaseModel):
     subject: str
     skipped_reason: str | None = None
     violations: list[CommitViolation] = Field(default_factory=list)
-
-
-class RangeCommitReport(BaseModel):
-    """Validation outcome for one commit in a git revision range."""
-
-    sha: str
-    result: CommitCheckResult
-
-
-class RangeCheckResult(BaseModel):
-    """Validation outcome for a git revision range."""
-
-    ok: bool
-    rev_range: str
-    checked: int
-    commits: list[RangeCommitReport] = Field(default_factory=list)
-
-
-def _git_stdout(repo_root: Path, *args: str) -> str | None:
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=repo_root,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        return None
-    return proc.stdout.strip()
-
-
-def resolve_git_comment_prefix(repo_root: Path) -> str:
-    """Resolve git's comment prefix (`core.commentString` or `core.commentChar`)."""
-    comment_str = _git_stdout(repo_root, "config", "--get", "core.commentString")
-    if comment_str is not None and comment_str != "":
-        return comment_str
-    comment_char = _git_stdout(repo_root, "config", "--get", "core.commentChar")
-    if comment_char is not None and comment_char != "":
-        return comment_char
-    return "#"
-
-
-def should_strip_comments_for_hook(repo_root: Path) -> bool:
-    """Respect `commit.cleanup = verbatim` when running as a git hook."""
-    cleanup = _git_stdout(repo_root, "config", "--get", "commit.cleanup")
-    return cleanup != "verbatim"
-
-
-def is_git_merge_in_progress(repo_root: Path) -> bool:
-    """Detect real git merges via `MERGE_HEAD`, never via subject text."""
-    return (
-        _git_stdout(repo_root, "rev-parse", "-q", "--verify", "MERGE_HEAD") is not None
-    )
 
 
 def cleanup_git_message(
@@ -241,16 +193,17 @@ def _validate_body_and_footers(
                 bc_err = _validate_breaking_line(line)
                 if bc_err is not None:
                     violations.append(bc_err)
-                violations.append(
-                    CommitViolation(
-                        rule="policy:mid-body-breaking-change",
-                        kind="policy",
-                        message=(
-                            "Place `BREAKING CHANGE:` in the final footer paragraph "
-                            "so changelog tools parse it reliably."
-                        ),
+                if config.forbid_mid_body_breaking_change:
+                    violations.append(
+                        CommitViolation(
+                            rule="policy:mid-body-breaking-change",
+                            kind="policy",
+                            message=(
+                                "Place `BREAKING CHANGE:` in the final footer "
+                                "paragraph so changelog tools parse it reliably."
+                            ),
+                        )
                     )
-                )
 
     last_para = paragraphs[-1]
     if _is_footer_start(last_para[0]):
@@ -504,124 +457,46 @@ def validate_commit_message(
     return CommitCheckResult(ok=not violations, subject=subject, violations=violations)
 
 
-def rewrite_revert_message(raw_message: str) -> str | None:
-    """Rewrite git's default `Revert "..."` message into spec FAQ format."""
+def extract_revert_parts(raw_message: str) -> tuple[str, str, str] | None:
+    """Extract `(subject, sha, tail)` from standard or `revert.reference` messages."""
     normalized = raw_message.replace("\r\n", "\n")
-    match = _REVERT_RE.match(normalized)
+    match = _REVERT_STD_RE.match(normalized) or _REVERT_REF_RE.match(normalized)
     if not match:
         return None
-    raw_subject = match.group("subject").strip()
-    subject = raw_subject.rstrip(".") or raw_subject
-    sha = match.group("sha")
-    tail = match.group("tail").lstrip("\n")
-    base = f"revert: {subject}\n\nRefs: {sha}\n"
+    subject, sha, tail = match.group("subject"), match.group("sha"), match.group("tail")
+    if not (
+        isinstance(subject, str) and isinstance(sha, str) and isinstance(tail, str)
+    ):
+        return None
+    return (subject.strip(), sha, tail.lstrip("\n"))
+
+
+def _format_revert_description(raw_subject: str) -> str:
+    cleaned = raw_subject.rstrip(".") or raw_subject
+    lower = cleaned.lower()
+    if lower.startswith("revert: "):
+        inner = cleaned[len("revert: ") :].strip()
+        if inner.lower().startswith("reapply "):
+            return inner[len("reapply ") :].strip() or cleaned
+        return f"reapply {inner}" if inner else cleaned
+    return cleaned
+
+
+def rewrite_revert_message(
+    raw_message: str,
+    *,
+    max_header_length: int | None = None,
+) -> str | None:
+    """Rewrite git's default or `revert.reference` message into spec FAQ format."""
+    parts = extract_revert_parts(raw_message)
+    if parts is None:
+        return None
+    raw_subject, sha, tail = parts
+    desc = _format_revert_description(raw_subject)
+    header = f"revert: {desc}"
+    if max_header_length is not None and len(header) > max_header_length:
+        header = header[:max_header_length].rstrip(" .")
+    base = f"{header}\n\nRefs: {sha}\n"
     if tail:
         return f"{base}\n{tail}"
     return base
-
-
-def prepare_commit_msg_file(
-    msg_file: Path,
-    repo_root: Path,
-    config: CommitsConfig,
-) -> bool:
-    """Rewrite default `git revert` messages in `prepare-commit-msg` hook."""
-    if not config.rewrite_revert_hook:
-        return False
-    raw = msg_file.read_text(encoding="utf-8")
-    normalized = raw.replace("\r\n", "\n")
-    match = _REVERT_RE.match(normalized)
-    if not match:
-        return False
-    sha = match.group("sha")
-    if _git_stdout(repo_root, "cat-file", "-t", sha) != "commit":
-        return False
-    rewritten = rewrite_revert_message(raw)
-    if rewritten is None:
-        return False
-    atomic_write_text(msg_file, rewritten)
-    return True
-
-
-def _resolve_base_ref(repo_root: Path, explicit_base: str | None) -> str:
-    if explicit_base is not None and explicit_base != "":
-        if _git_stdout(repo_root, "rev-parse", "--verify", "-q", explicit_base) is None:
-            raise ValueError(f"Base ref `{explicit_base}` does not exist in git.")
-        return explicit_base
-
-    origin_head = _git_stdout(
-        repo_root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"
-    )
-    candidates = [
-        *([] if origin_head is None else [origin_head]),
-        "origin/main",
-        "origin/master",
-        "main",
-        "master",
-    ]
-    for candidate in candidates:
-        if _git_stdout(repo_root, "rev-parse", "--verify", "-q", candidate) is not None:
-            return candidate
-    raise ValueError(
-        "Could not determine a target base branch. Pass `--base <ref>` or "
-        "`--rev-range <range>` explicitly."
-    )
-
-
-def check_git_range(
-    repo_root: Path,
-    config: CommitsConfig,
-    *,
-    base: str | None = None,
-    rev_range: str | None = None,
-) -> RangeCheckResult:
-    """Validate non-merge commits since merge-base with target branch (or rev_range)."""
-    if rev_range is not None and rev_range != "":
-        resolved_range = rev_range
-    else:
-        target_base = _resolve_base_ref(repo_root, base)
-        merge_base = _git_stdout(repo_root, "merge-base", target_base, "HEAD")
-        if merge_base is None:
-            raise ValueError(
-                f"Cannot compute merge-base between `{target_base}` and `HEAD`."
-            )
-        resolved_range = f"{merge_base}..HEAD"
-
-    proc = subprocess.run(
-        ["git", "rev-list", "--no-merges", resolved_range],
-        cwd=repo_root,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise ValueError(
-            f"Invalid git revision range `{resolved_range}`: {proc.stderr.strip()}"
-        )
-
-    shas = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-    reports: list[RangeCommitReport] = []
-    for sha in shas:
-        msg_proc = subprocess.run(
-            ["git", "show", "-s", "--format=%B", sha],
-            cwd=repo_root,
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-        result = validate_commit_message(
-            msg_proc.stdout,
-            config,
-            is_hook=False,
-            is_merge=False,
-            strip_comments=False,
-        )
-        reports.append(RangeCommitReport(sha=sha, result=result))
-
-    all_ok = all(report.result.ok for report in reports)
-    return RangeCheckResult(
-        ok=all_ok,
-        rev_range=resolved_range,
-        checked=len(reports),
-        commits=reports,
-    )

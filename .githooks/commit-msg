@@ -1,10 +1,14 @@
 #!/usr/bin/env sh
 # Managed by hypragent (`hypragent hooks sync`). Do not hand-edit.
 set -eu
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+if [ -x "$repo_root/.venv/bin/hypragent" ]; then
+  exec "$repo_root/.venv/bin/hypragent" commits check --hook --file "$1"
+fi
+if [ -f "$repo_root/uv.lock" ] && grep -Fq 'name = "hypragent"' "$repo_root/uv.lock"; then
+  exec uv run --quiet hypragent commits check --hook --file "$1"
+fi
 if command -v hypragent >/dev/null 2>&1; then
   exec hypragent commits check --hook --file "$1"
-fi
-if [ -x ".venv/bin/hypragent" ]; then
-  exec .venv/bin/hypragent commits check --hook --file "$1"
 fi
 exec uv run --quiet hypragent commits check --hook --file "$1"

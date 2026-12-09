@@ -9,7 +9,7 @@ Engineering orientation and invariants for `hypragent`.
 - [docs/practices/](docs/practices/) — Language-agnostic engineering standards (`architecture-and-hygiene`, `testing`, `dependencies-and-shims`, `formal-verification`, `performance`, `live-validation`, `delivery-loop`).
 - [docs/stacks/](docs/stacks/) — Opinionated golden stacks (`python`, `rust-pyo3`, `typescript-web`).
 - [docs/architecture/](docs/architecture/) — Toolkit design specifications bridging the "what" to the "how".
-- [src/hypragent/](src/hypragent/) — Python CLI package (`cli.py`, `config.py`, `fs.py`, `commits.py`, `hooks.py`, `vscode.py`, `init_project.py`, `templates.py`).
+- [src/hypragent/](src/hypragent/) — Python CLI package (`cli.py`, `config.py`, `fs.py`, `commits.py`, `git_commits.py`, `hooks.py`, `vscode.py`, `init_project.py`, `templates.py`).
 - [tests/](tests/) — Behavioral and Hypothesis property tests (`test_commits.py`, `test_vscode.py`, `test_init.py`).
 - [pyproject.toml](pyproject.toml), [Makefile](Makefile), [.githooks/](.githooks/) & [.vscode/](.vscode/) — Consolidated tooling config, verification targets, managed Conventional Commits hooks, and workspace editor parity.
 

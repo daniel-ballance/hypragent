@@ -60,6 +60,7 @@ class CommitsConfig(BaseModel):
     forbid_trailing_period: bool = True
     max_header_length: int | None = 100
     max_line_length: int | None = 100
+    forbid_mid_body_breaking_change: bool = True
     allow_autosquash_in_hook: bool = True
     rewrite_revert_hook: bool = True
 
