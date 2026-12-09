@@ -24,12 +24,12 @@ from hypragent.config import (
     load_config,
 )
 from hypragent.fs import atomic_write_text
+from hypragent.hooks import check_hooks, sync_hooks
 from hypragent.templates import (
     render_agents_md,
     render_api_module,
     render_ci_workflow,
     render_cli_module,
-    render_commit_msg_hook,
     render_gitignore,
     render_makefile,
     render_package_init,
@@ -334,20 +334,6 @@ def _seed_file(root: Path, seed: _SeedFile, *, dry_run: bool) -> FileAction:
     return FileAction(path=seed.path, kind="updated" if exists else "created")
 
 
-def _activate_git_hooks(root: Path) -> None:
-    if not (root / ".git").exists():
-        return
-    current = subprocess.run(
-        ["git", "config", "--local", "--get", "core.hooksPath"],
-        cwd=root,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if current.returncode != 0 or not current.stdout.strip():
-        _run_cmd(["git", "config", "--local", "core.hooksPath", ".githooks"], cwd=root)
-
-
 def _build_seed_map(
     project_name: str,
     package_name: str,
@@ -357,7 +343,6 @@ def _build_seed_map(
 ) -> list[_SeedFile]:
     seeds: list[_SeedFile] = [
         _SeedFile(".gitignore", render_gitignore(options.stacks), overwrite=greenfield),
-        _SeedFile(".githooks/commit-msg", render_commit_msg_hook(), executable=True),
         _SeedFile("Makefile", render_makefile(project_name)),
         _SeedFile(
             "AGENTS.md",
@@ -432,6 +417,11 @@ def _run_verification(root: Path, config: HypragentConfig) -> list[str]:
     if drift:
         raise RuntimeError("VS Code parity check failed:\n" + "\n".join(drift))
     completed.append("vscode check")
+
+    hook_drift = check_hooks(root, config)
+    if hook_drift:
+        raise RuntimeError("Git hooks parity check failed:\n" + "\n".join(hook_drift))
+    completed.append("hooks check")
     return completed
 
 
@@ -506,9 +496,6 @@ def init_project(options: InitOptions) -> InitResult:
     ):
         actions.append(_seed_file(root, seed, dry_run=options.dry_run))
 
-    if not options.dry_run:
-        _activate_git_hooks(root)
-
     config = (
         HypragentConfig(
             stacks=list(options.stacks), web_framework=options.web_framework
@@ -516,6 +503,18 @@ def init_project(options: InitOptions) -> InitResult:
         if options.dry_run and greenfield
         else load_config(root)
     )
+    for hook_plan in sync_hooks(root, config, dry_run=options.dry_run, activate=True):
+        hook_kind: ActionKind
+        if hook_plan.status == "unchanged":
+            hook_kind = "unchanged"
+        elif options.dry_run:
+            hook_kind = (
+                "would_create" if hook_plan.status == "create" else "would_update"
+            )
+        else:
+            hook_kind = "created" if hook_plan.status == "create" else "updated"
+        actions.append(FileAction(path=hook_plan.path, kind=hook_kind))
+
     for plan in sync_vscode(root, config, dry_run=options.dry_run):
         kind: ActionKind
         if plan.status == "unchanged":

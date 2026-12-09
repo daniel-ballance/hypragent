@@ -21,6 +21,8 @@ Each subcommand maps cleanly to one practice and plugs into the 5-stage [Deliver
 | `hypragent hygiene` | Stage 1 | Downward-only ratchets (`file_loc`, `function_loc`, `nesting`, `private_imports` with `--update-ratchet` and `--previous-ratchet`), package boundary guards, banned-library checks, centralized env-config checks, PEP 810 `lazy import` leaf guards, and dead-code check orchestration. |
 | `hypragent tests` | Stage 1 | Antimicrobial test-signal audit: bans source-scraping and cross-test imports, flags sleep-polling and determinism smells, checks test-duration budgets, and runs scoped mutation checks on changed files. |
 | `hypragent vscode` | Stage 1 | `sync` generates/updates `.vscode/{settings,extensions}.json`; `check` fails CI/gates if editor settings drifted from project config. |
+| `hypragent commits` | Stage 1 | Canonical Conventional Commits 1.0.0 + `[tool.hypragent.commits]` validator (`check --file/--message/--range`, `prepare` for `git revert` rewrites). |
+| `hypragent hooks` | Stage 1 | `sync` writes thin `.githooks/{commit-msg,prepare-commit-msg}` wrappers and sets `core.hooksPath`; `check` detects hook drift. |
 | `hypragent verify` | Stage 2 | Source-revision sync-drift checker (generalized from `Synced to commit <sha>` skill headers), pinned deterministic TLA+/TLC runner (extensible to `Quint`/`everystate` and `Bend`/`Lean`), and property-suite runner. |
 | `hypragent perf` | Stage 4 | Offline `python -X importtime` forbidden-eager-import gate, CLI cold-start timings, scaling linearity checks, and dual-threshold (`>threshold_pct` AND `>min_delta_ms`) JSON baseline diffing. |
 | `hypragent gate` | Stages 0–4 | Ordered runner chaining the 5-stage pipeline (`--stage`, `--strict`, `--json`) locally and in CI. |

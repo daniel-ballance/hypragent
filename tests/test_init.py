@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import stat
 import subprocess
 import tomllib
@@ -197,9 +196,10 @@ def test_greenfield_cli_init_composes_with_uv_and_is_idempotent(tmp_path: Path) 
     assert "Conventional Commits" in agents_text
     assert "make check" in agents_text
     assert (target / "Makefile").is_file()
-    hook_path = target / ".githooks" / "commit-msg"
-    assert hook_path.is_file()
-    assert bool(hook_path.stat().st_mode & stat.S_IXUSR)
+    for hook_name in ("commit-msg", "prepare-commit-msg"):
+        hook_path = target / ".githooks" / hook_name
+        assert hook_path.is_file()
+        assert bool(hook_path.stat().st_mode & stat.S_IXUSR)
     hooks_cfg = subprocess.run(
         ["git", "config", "--local", "--get", "core.hooksPath"],
         cwd=target,
@@ -272,46 +272,3 @@ def test_brownfield_init_handles_non_contiguous_tool_tables(tmp_path: Path) -> N
     assert parsed["tool"]["ty"]["rules"]["all"] == "error"
     assert parsed["tool"]["hypragent"]["stacks"] == ["python"]
     assert check_vscode(tmp_path, load_config(tmp_path)) == []
-
-
-def test_commit_msg_hook_enforces_conventional_commits(tmp_path: Path) -> None:
-    target = tmp_path / "hook-demo"
-    init_project(InitOptions(target_dir=target, profile="lib", verify=False))
-    hook = target / ".githooks" / "commit-msg"
-    msg_file = tmp_path / "COMMIT_EDITMSG"
-
-    valid_messages = [
-        "feat: add parser\n",
-        "fix(toml/init): handle split tables\n\nBody text.\n",
-        "refactor(cli)!: rename subcommand\n",
-        "# leading comment\n\ndocs: clarify rule\n",
-        "Merge branch 'main' into feature\n",
-        'Revert "feat: add parser"\n',
-        "fixup! feat: add parser\n",
-    ]
-    for msg in valid_messages:
-        msg_file.write_text(msg, encoding="utf-8")
-        res = subprocess.run(
-            [os.fspath(hook), os.fspath(msg_file)],
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        assert res.returncode == 0, f"Expected valid for {msg!r}: {res.stderr}"
-
-    invalid_messages = [
-        "fixed a bug\n",
-        "Update README.md\n",
-        "feat: \n",
-        "wip: temporary hack\n",
-        "# only comments\n",
-    ]
-    for msg in invalid_messages:
-        msg_file.write_text(msg, encoding="utf-8")
-        res = subprocess.run(
-            [os.fspath(hook), os.fspath(msg_file)],
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        assert res.returncode == 1, f"Expected rejection for {msg!r}"

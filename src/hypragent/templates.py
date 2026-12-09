@@ -83,10 +83,13 @@ def render_agents_md(project_name: str, package_name: str, profile: Profile) -> 
                 "- `pyproject.toml` — Consolidated config (`uv`, `ruff`, `ty`, "
                 "`pytest`, `rumdl`, `hypragent`)."
             ),
-            "- `.githooks/commit-msg` — Conventional Commits git hook (`make hooks`).",
             (
-                "- `Makefile` — Cozy shortcuts (`make sync`, `make hooks`, "
-                "`make fmt`, `make check`)."
+                "- `.githooks/` — Managed Conventional Commits wrappers "
+                "(`hypragent hooks sync`)."
+            ),
+            (
+                "- `Makefile` — Shortcuts (`make sync`, `make hooks`, "
+                "`make fmt`, `make check`, `make check-commits`)."
             ),
             "- `.vscode/` — Workspace editor parity synced with `pyproject.toml`.",
         ]
@@ -102,9 +105,9 @@ def render_agents_md(project_name: str, package_name: str, profile: Profile) -> 
         "extraction over god-files.\n"
         "2. **Consolidated config:** Keep tooling settings in `pyproject.toml` and "
         "keep `.vscode/` synced.\n"
-        "3. **Conventional Commits:** Use Conventional Commits (`feat`, `fix`, "
-        "`refactor`, `docs`, `test`, `perf`, `chore`, `ci`, `build`, `style`) for "
-        "every commit message, enforced via `make hooks` (`.githooks/commit-msg`).\n"
+        "3. **Conventional Commits:** Follow Conventional Commits 1.0.0 (types "
+        "and policy configured under `[tool.hypragent.commits]` in `pyproject.toml`), "
+        "enforced via `hypragent hooks sync` and `make check-commits`.\n"
         "4. **Quarantine shims:** Isolate upstream library workarounds under "
         "`_shims/<upstream>/` with `SHIM(<pkg>):` and `Remove when:` notes.\n"
         "5. **Behavioral tests only:** Test observable behavior; never scrape `src/` "
@@ -119,65 +122,15 @@ def render_agents_md(project_name: str, package_name: str, profile: Profile) -> 
     )
 
 
-def render_commit_msg_hook() -> str:
-    """Render a zero-dependency POSIX `commit-msg` hook for Conventional Commits."""
-    pattern = (
-        "^(feat|fix|refactor|docs|test|perf|chore|ci|build|style)"
-        r"(\([a-zA-Z0-9][a-zA-Z0-9._/-]*\))?!?: [^[:space:]].*$"
-    )
-    return (
-        "#!/usr/bin/env sh\n"
-        "# Enforce Conventional Commits on commit subjects.\n"
-        "set -eu\n\n"
-        'msg_file="${1:-}"\n'
-        'if [ -z "$msg_file" ] || [ ! -f "$msg_file" ]; then\n'
-        '  echo "commit-msg: missing commit message file" >&2\n'
-        "  exit 2\n"
-        "fi\n\n"
-        'subject=""\n'
-        'while IFS= read -r line || [ -n "$line" ]; do\n'
-        "  line=\"$(printf '%s' \"$line\" | tr -d '\\r')\"\n"
-        '  case "$line" in\n'
-        '    ""|\\#*) continue ;;\n'
-        '    *) subject="$line"; break ;;\n'
-        "  esac\n"
-        'done < "$msg_file"\n\n'
-        'if [ -z "$subject" ]; then\n'
-        '  echo "commit-msg: commit message is empty." >&2\n'
-        "  exit 1\n"
-        "fi\n\n"
-        'case "$subject" in\n'
-        '  "Merge "*|"Revert \\""*|"fixup! "*|"squash! "*|"amend! "*)\n'
-        "    exit 0\n"
-        "    ;;\n"
-        "esac\n\n"
-        f"if printf '%s\\n' \"$subject\" | grep -Eq '{pattern}'; then\n"
-        "  exit 0\n"
-        "fi\n\n"
-        "cat >&2 <<EOF\n"
-        "commit-msg: commit subject must follow Conventional Commits:\n"
-        "  <type>[optional (scope)][optional !]: <description>\n\n"
-        "Allowed types: feat, fix, refactor, docs, test, perf, chore, ci, "
-        "build, style\n"
-        "Examples:\n"
-        "  feat(cli): add status command\n"
-        "  fix(core): handle empty payload\n"
-        "  docs: document release process\n\n"
-        "Got:\n"
-        "  $subject\n"
-        "EOF\n"
-        "exit 1\n"
-    )
-
-
 def render_makefile(project_name: str) -> str:
-    """Render a self-documenting `Makefile` with hook, format, and check targets."""
+    """Render a self-documenting `Makefile` delegating hooks and commits to CLI."""
     return (
         "SHELL := /usr/bin/env bash\n"
         ".DEFAULT_GOAL := help\n\n"
         "UV ?= uv\n"
+        "HYPRAGENT ?= hypragent\n"
         "PYTEST_ARGS ?=\n"
-        "COMMIT_RANGE ?= origin/main..HEAD\n\n"
+        "COMMIT_BASE ?=\n\n"
         ".PHONY: help sync hooks fmt test check check-commits\n\n"
         "##@ General\n"
         "help: ## Show available targets\n"
@@ -190,10 +143,8 @@ def render_makefile(project_name: str) -> str:
         "##@ Setup\n"
         "sync: ## Sync Python dependencies with uv\n"
         "\t$(UV) sync\n\n"
-        "hooks: ## Activate repository git hooks (.githooks/commit-msg)\n"
-        "\tgit config core.hooksPath .githooks\n"
-        "\tchmod +x .githooks/commit-msg\n"
-        '\t@echo "Git hooks active (core.hooksPath=.githooks)."\n\n'
+        "hooks: ## Sync and activate managed git hooks (.githooks/)\n"
+        "\t$(HYPRAGENT) hooks sync\n\n"
         "##@ Verify & Format\n"
         "fmt: ## Auto-format Python and Markdown files\n"
         "\t$(UV) run ruff format .\n"
@@ -201,26 +152,9 @@ def render_makefile(project_name: str) -> str:
         "\t$(UV) run rumdl fmt .\n\n"
         'test: ## Run pytest suite (override via PYTEST_ARGS="-k ...")\n'
         "\t$(UV) run pytest $(PYTEST_ARGS)\n\n"
-        "check-commits: ## Verify commit subjects in COMMIT_RANGE\n"
-        "\t@set -euo pipefail; \\\n"
-        '\trange="$(COMMIT_RANGE)"; \\\n'
-        '\tif ! git rev-parse --verify -q "$${range%%..*}" >/dev/null 2>&1; then \\\n'
-        '\t\trange="HEAD"; \\\n'
-        "\tfi; \\\n"
-        '\tshas=$$(git rev-list --no-merges "$$range" 2>/dev/null || true); \\\n'
-        '\tif [ -z "$$shas" ]; then \\\n'
-        '\t\techo "No non-merge commits in $$range."; \\\n'
-        "\t\texit 0; \\\n"
-        "\tfi; \\\n"
-        "\ttmp=$$(mktemp); trap 'rm -f \"$$tmp\"' EXIT; \\\n"
-        "\tfor sha in $$shas; do \\\n"
-        '\t\tgit show -s --format=%B "$$sha" > "$$tmp"; \\\n'
-        '\t\tif ! sh .githooks/commit-msg "$$tmp"; then \\\n'
-        '\t\t\techo "Commit $$sha failed Conventional Commits check." >&2; \\\n'
-        "\t\t\texit 1; \\\n"
-        "\t\tfi; \\\n"
-        "\tdone; \\\n"
-        '\techo "All commits in $$range follow Conventional Commits."\n\n'
+        "check-commits: ## Validate commits since merge-base with target branch\n"
+        "\t$(HYPRAGENT) commits check --range "
+        '$(if $(COMMIT_BASE),--base "$(COMMIT_BASE)")\n\n'
         "check: ## Run full Stage 1 verification gate\n"
         "\t$(UV) run ruff format --check .\n"
         "\t$(UV) run ruff check .\n"
@@ -246,7 +180,9 @@ def render_ci_workflow() -> str:
         "  verify:\n"
         "    runs-on: ubuntu-latest\n"
         "    steps:\n"
-        "      - uses: actions/checkout@v4\n\n"
+        "      - uses: actions/checkout@v4\n"
+        "        with:\n"
+        "          fetch-depth: 0\n\n"
         "      - name: Install uv\n"
         "        uses: astral-sh/setup-uv@v5\n"
         "        with:\n"
@@ -260,7 +196,15 @@ def render_ci_workflow() -> str:
         "          uv run ty check\n"
         "          uv run rumdl check .\n"
         "          uv run pytest\n"
-        "          git diff --check\n"
+        "          git diff --check\n\n"
+        "      - name: Validate PR commits and title\n"
+        "        if: github.event_name == 'pull_request'\n"
+        "        env:\n"
+        "          PR_TITLE: ${{ github.event.pull_request.title }}\n"
+        "          BASE_REF: origin/${{ github.base_ref }}\n"
+        "        run: |\n"
+        '          uvx hypragent commits check --range --base "$BASE_REF"\n'
+        '          uvx hypragent commits check --message "$PR_TITLE"\n'
     )
 
 

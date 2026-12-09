@@ -1,0 +1,365 @@
+"""Spec, property, and real-git tests for Conventional Commits & managed hooks."""
+
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from typer.testing import CliRunner
+
+from hypragent.cli import app
+from hypragent.commits import (
+    check_git_range,
+    cleanup_git_message,
+    validate_commit_message,
+)
+from hypragent.config import CommitsConfig, HypragentConfig
+from hypragent.hooks import check_hooks, sync_hooks
+
+runner = CliRunner()
+
+_DEFAULT_CFG = CommitsConfig()
+
+# All official Conventional Commits 1.0.0 specification examples + FAQ revert example.
+_SPEC_EXAMPLES: list[tuple[str, str]] = [
+    (
+        "breaking-change-footer",
+        "feat: allow provided config object to extend other configs\n\n"
+        "BREAKING CHANGE: `extends` key in config file is now used for "
+        "extending other config files\n",
+    ),
+    (
+        "bang-without-scope",
+        "feat!: send an email to the customer when a product is shipped\n",
+    ),
+    (
+        "bang-with-scope",
+        "feat(api)!: send an email to the customer when a product is shipped\n",
+    ),
+    (
+        "bang-and-breaking-footer",
+        "chore!: drop support for Node 6\n\n"
+        "BREAKING CHANGE: use JavaScript features not available in Node 6.\n",
+    ),
+    ("no-body", "docs: correct spelling of CHANGELOG\n"),
+    ("with-scope", "feat(lang): add Polish language\n"),
+    (
+        "multi-paragraph-and-footers",
+        "fix: prevent racing of requests\n\n"
+        "Introduce a request id and a reference to latest request. Dismiss\n"
+        "incoming responses other than from latest request.\n\n"
+        "Remove timeouts which were used to mitigate the racing issue but are\n"
+        "obsolete now.\n\n"
+        "Reviewed-by: Z\n"
+        "Refs: #123\n",
+    ),
+    ("hash-footer-separator", "fix: guard empty lookup\n\nRefs #133\n"),
+    (
+        "breaking-change-hyphen-synonym",
+        "feat: remove legacy flag\n\nBREAKING-CHANGE: dropped --legacy\n",
+    ),
+    (
+        "faq-revert-with-refs",
+        "revert: let us never again speak of the noodle incident\n\n"
+        "Refs: 676104e, a215868\n",
+    ),
+]
+
+
+@pytest.mark.parametrize(("label", "message"), _SPEC_EXAMPLES)
+def test_conventional_commits_spec_examples_pass(label: str, message: str) -> None:
+    result = validate_commit_message(message, _DEFAULT_CFG)
+    assert result.ok, f"Spec example `{label}` failed: {result.violations}"
+
+
+def test_pure_spec_mode_allows_arbitrary_and_uppercase_types() -> None:
+    spec_only = CommitsConfig(
+        allowed_types=None,
+        require_lowercase_type=False,
+        require_lowercase_scope=False,
+        forbid_trailing_period=False,
+    )
+    assert validate_commit_message("FEAT: add feature.", spec_only).ok
+    assert validate_commit_message("custom(API): still valid per Rule 14", spec_only).ok
+
+
+@pytest.mark.parametrize(
+    ("message", "expected_rule"),
+    [
+        ("", "spec:rule-1"),
+        ("Merge the cache layers", "spec:rule-1"),
+        ("feat(): empty scope", "spec:rule-4"),
+        ("feat:missing space", "spec:rule-5"),
+        ("feat:  double space", "spec:rule-5"),
+        ("feat:   ", "spec:rule-5"),
+        ("feat: add parser\nBody starts on line 2 without blank line", "spec:rule-6"),
+        (
+            "feat: add parser\n\nBody line 1.\nBREAKING CHANGE: no blank line above",
+            "spec:rule-8",
+        ),
+        ("feat: add parser\n\nRefs:", "spec:rule-8"),
+        (
+            "feat: change api\n\nbreaking change: lowercase token",
+            "spec:rule-12",
+        ),
+        (
+            "feat: change api\n\nBreaking-Change: mixed case token",
+            "spec:rule-12",
+        ),
+        ("feat: change api\n\nBREAKING CHANGE #123", "spec:rule-12"),
+        ("feat: change api\n\nBREAKING CHANGE:   ", "spec:rule-12"),
+        (
+            "feat: change api\n\nBREAKING CHANGE: mid-body\n\nMore body text.",
+            "policy:mid-body-breaking-change",
+        ),
+        ("wip: quick hack", "policy:allowed-types"),
+        ("FEAT: loud type", "policy:lowercase-type"),
+        ("feat(API): loud scope", "policy:lowercase-scope"),
+        ("feat: trailing period.", "policy:trailing-period"),
+        ("feat: " + ("a" * 100), "policy:header-length"),
+        ("feat: short\n\n" + ("word " * 25), "policy:line-length"),
+        ("fixup! feat: squash me", "policy:autosquash"),
+    ],
+)
+def test_individual_spec_and_policy_rules_reject_invalid_messages(
+    message: str,
+    expected_rule: str,
+) -> None:
+    result = validate_commit_message(message, _DEFAULT_CFG, is_hook=False)
+    assert not result.ok
+    rules = {v.rule for v in result.violations}
+    assert expected_rule in rules, f"Expected `{expected_rule}`, got {rules}"
+
+
+def test_long_url_lines_in_body_do_not_trip_line_length() -> None:
+    msg = (
+        "docs: link upstream design\n\n"
+        "See https://example.com/" + ("segment/" * 15) + "spec.html\n"
+    )
+    assert validate_commit_message(msg, _DEFAULT_CFG).ok
+
+
+def test_autosquash_allowed_in_hook_but_rejected_in_ci_check() -> None:
+    msg = "fixup! feat(cli): tighten option help"
+    assert validate_commit_message(msg, _DEFAULT_CFG, is_hook=True).ok
+    assert not validate_commit_message(msg, _DEFAULT_CFG, is_hook=False).ok
+
+
+_VALID_TYPES = st.sampled_from(_DEFAULT_CFG.allowed_types or ["feat", "fix"])
+_VALID_SCOPES = st.one_of(
+    st.none(),
+    st.text(
+        alphabet=st.characters(
+            whitelist_categories=("Ll", "Nd"), whitelist_characters="-_/"
+        ),
+        min_size=1,
+        max_size=14,
+    ),
+)
+_VALID_DESC = st.text(
+    alphabet=st.characters(
+        whitelist_categories=("Ll", "Lu", "Nd"), whitelist_characters=" -_/"
+    ),
+    min_size=2,
+    max_size=45,
+).filter(lambda s: s.strip() != "" and not s[0].isspace() and not s.endswith("."))
+_FOOTER_TOKEN = st.from_regex(r"[A-Za-z][A-Za-z0-9-]{1,12}", fullmatch=True).filter(
+    lambda t: t.lower() not in {"breaking-change"}
+)
+
+
+@settings(max_examples=80, deadline=None)
+@given(
+    commit_type=_VALID_TYPES,
+    scope=_VALID_SCOPES,
+    breaking=st.booleans(),
+    description=_VALID_DESC,
+    body=st.one_of(st.none(), _VALID_DESC),
+    footer_token=_FOOTER_TOKEN,
+    footer_sep=st.sampled_from([": ", " #"]),
+    footer_val=_VALID_DESC,
+)
+def test_generated_valid_conventional_commits_always_pass(
+    commit_type: str,
+    scope: str | None,
+    breaking: bool,
+    description: str,
+    body: str | None,
+    footer_token: str,
+    footer_sep: str,
+    footer_val: str,
+) -> None:
+    scope_part = f"({scope})" if scope is not None else ""
+    bang = "!" if breaking else ""
+    header = f"{commit_type}{scope_part}{bang}: {description}"
+    parts = [header]
+    if body is not None:
+        parts.append(body)
+    parts.append(f"{footer_token}{footer_sep}{footer_val}")
+    message = "\n\n".join(parts) + "\n"
+
+    result = validate_commit_message(message, _DEFAULT_CFG)
+    assert result.ok, f"Rejected valid commit {message!r}: {result.violations}"
+
+
+def test_cleanup_git_message_cuts_scissors_and_respects_custom_comment_char() -> None:
+    raw = (
+        "feat(core): add cache\n\n"
+        "Body paragraph.\n"
+        "; comment line\n"
+        "; ------------------------ >8 ------------------------\n"
+        "diff --git a/x.py b/x.py\n"
+        "+not part of commit message\n"
+    )
+    cleaned = cleanup_git_message(raw, comment_prefix=";", strip_comments=True)
+    assert cleaned == "feat(core): add cache\n\nBody paragraph."
+
+
+def _git(
+    cwd: Path, *args: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def _init_git_repo(repo: Path) -> None:
+    repo.mkdir(parents=True, exist_ok=True)
+    assert _git(repo, "init", "-b", "main").returncode == 0
+    assert _git(repo, "config", "user.name", "Test User").returncode == 0
+    assert _git(repo, "config", "user.email", "test@example.com").returncode == 0
+    sync_hooks(repo, HypragentConfig(), activate=True)
+
+
+def test_real_git_hooks_handle_verbose_custom_comment_merge_revert_and_fixup(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "real-repo"
+    _init_git_repo(repo)
+    assert _git(repo, "config", "core.commentChar", ";").returncode == 0
+
+    # 1. Non-conventional message starting with "Merge " fails (no MERGE_HEAD).
+    (repo / "a.txt").write_text("v1\n", encoding="utf-8")
+    assert _git(repo, "add", "a.txt").returncode == 0
+    bad_merge_subject = _git(repo, "commit", "-m", "Merge the cache layers")
+    assert bad_merge_subject.returncode != 0
+
+    # 2. git commit -v with custom commentChar ';' and full diff below scissors passes.
+    editor = tmp_path / "editor.sh"
+    editor.write_text(
+        "#!/usr/bin/env sh\n"
+        "tmp=$(mktemp)\n"
+        'printf "feat(core): initial commit\\n\\nAdds a.txt.\\n" > "$tmp"\n'
+        'cat "$1" >> "$tmp"\n'
+        'mv "$tmp" "$1"\n',
+        encoding="utf-8",
+    )
+    editor.chmod(0o755)
+    env = dict(os.environ, GIT_EDITOR=str(editor))
+    verbose_commit = _git(repo, "commit", "-v", env=env)
+    assert verbose_commit.returncode == 0, verbose_commit.stderr
+
+    # 3. Real git merge (--no-ff) runs hook with MERGE_HEAD and succeeds.
+    assert _git(repo, "checkout", "-b", "feature").returncode == 0
+    (repo / "b.txt").write_text("feature\n", encoding="utf-8")
+    assert _git(repo, "add", "b.txt").returncode == 0
+    assert _git(repo, "commit", "-m", "feat: add b").returncode == 0
+    assert _git(repo, "checkout", "main").returncode == 0
+    (repo / "c.txt").write_text("main\n", encoding="utf-8")
+    assert _git(repo, "add", "c.txt").returncode == 0
+    assert _git(repo, "commit", "-m", "chore: add c").returncode == 0
+    merge_res = _git(
+        repo, "merge", "--no-ff", "feature", "-m", "Merge branch 'feature'"
+    )
+    assert merge_res.returncode == 0, merge_res.stderr
+
+    # 4. Feature branch with `git revert --no-edit` rewrites to spec FAQ format.
+    assert _git(repo, "checkout", "-b", "revert-branch").returncode == 0
+    (repo / "d.txt").write_text("to revert\n", encoding="utf-8")
+    assert _git(repo, "add", "d.txt").returncode == 0
+    assert _git(repo, "commit", "-m", "feat: add d").returncode == 0
+    reverted_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    revert_res = _git(repo, "revert", "--no-edit", "HEAD")
+    assert revert_res.returncode == 0, revert_res.stderr
+    revert_msg = _git(repo, "show", "-s", "--format=%B", "HEAD").stdout
+    assert revert_msg.startswith("revert: feat: add d\n\n")
+    assert f"Refs: {reverted_sha}" in revert_msg
+    assert check_git_range(repo, _DEFAULT_CFG, base="main").ok
+
+    # 5. `git commit --fixup` passes hook locally, fails range check before squashing.
+    (repo / "e.txt").write_text("fixup\n", encoding="utf-8")
+    assert _git(repo, "add", "e.txt").returncode == 0
+    fixup_res = _git(repo, "commit", "--fixup", "HEAD")
+    assert fixup_res.returncode == 0, fixup_res.stderr
+    range_res = check_git_range(repo, _DEFAULT_CFG, base="main")
+    assert not range_res.ok
+    assert any(
+        v.rule == "policy:autosquash"
+        for item in range_res.commits
+        for v in item.result.violations
+    )
+
+
+def test_range_check_uses_merge_base_and_ignores_ancient_history(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "legacy-repo"
+    repo.mkdir()
+    assert _git(repo, "init", "-b", "main").returncode == 0
+    assert _git(repo, "config", "user.name", "Test User").returncode == 0
+    assert _git(repo, "config", "user.email", "test@example.com").returncode == 0
+
+    # Legacy non-conventional commit on main before hypragent adoption.
+    (repo / "old.txt").write_text("legacy\n", encoding="utf-8")
+    assert _git(repo, "add", "old.txt").returncode == 0
+    assert _git(repo, "commit", "-m", "legacy commit message").returncode == 0
+
+    # On main with 0 new commits: checks 0 commits, never fails on ancient history.
+    at_base = check_git_range(repo, _DEFAULT_CFG, base="main")
+    assert at_base.ok
+    assert at_base.checked == 0
+
+    # On feature branch: checks only commits since merge-base with main.
+    assert _git(repo, "checkout", "-b", "topic").returncode == 0
+    (repo / "new.txt").write_text("clean\n", encoding="utf-8")
+    assert _git(repo, "add", "new.txt").returncode == 0
+    assert _git(repo, "commit", "-m", "feat: clean topic commit").returncode == 0
+    on_topic = check_git_range(repo, _DEFAULT_CFG, base="main")
+    assert on_topic.ok
+    assert on_topic.checked == 1
+
+
+def test_hooks_sync_and_check_detect_content_and_permission_drift(
+    tmp_path: Path,
+) -> None:
+    cfg = HypragentConfig()
+    assert check_hooks(tmp_path, cfg)
+
+    sync_hooks(tmp_path, cfg, activate=False)
+    assert check_hooks(tmp_path, cfg) == []
+
+    commit_hook = tmp_path / ".githooks" / "commit-msg"
+    commit_hook.chmod(0o644)
+    perm_issues = check_hooks(tmp_path, cfg)
+    assert any("not executable" in issue for issue in perm_issues)
+
+    commit_hook.write_text("#!/usr/bin/env sh\necho tampered\n", encoding="utf-8")
+    commit_hook.chmod(stat.S_IRWXU)
+    content_issues = check_hooks(tmp_path, cfg)
+    assert any("drifted" in issue for issue in content_issues)
+
+    res = runner.invoke(app, ["hooks", "check", str(tmp_path)])
+    assert res.exit_code == 1
+    res_sync = runner.invoke(app, ["hooks", "sync", str(tmp_path), "--no-activate"])
+    assert res_sync.exit_code == 0
+    assert runner.invoke(app, ["hooks", "check", str(tmp_path)]).exit_code == 0

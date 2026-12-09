@@ -18,6 +18,23 @@ def default_stacks() -> list[Stack]:
     return ["python"]
 
 
+def default_commit_types() -> list[str]:
+    """Return the default policy list of allowed Conventional Commit types."""
+    return [
+        "feat",
+        "fix",
+        "refactor",
+        "docs",
+        "test",
+        "perf",
+        "chore",
+        "ci",
+        "build",
+        "style",
+        "revert",
+    ]
+
+
 class VSCodeConfig(BaseModel):
     """Workspace `.vscode/` parity settings."""
 
@@ -28,6 +45,25 @@ class VSCodeConfig(BaseModel):
     extra_settings: dict[str, object] = Field(default_factory=dict)
 
 
+class CommitsConfig(BaseModel):
+    """Conventional Commits 1.0.0 policy settings.
+
+    Spec MUST rules are always enforced. Options below configure stricter
+    project policy and git-workflow best practices.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    allowed_types: list[str] | None = Field(default_factory=default_commit_types)
+    require_lowercase_type: bool = True
+    require_lowercase_scope: bool = True
+    forbid_trailing_period: bool = True
+    max_header_length: int | None = 100
+    max_line_length: int | None = 100
+    allow_autosquash_in_hook: bool = True
+    rewrite_revert_hook: bool = True
+
+
 class HypragentConfig(BaseModel):
     """Top-level `[tool.hypragent]` configuration loaded from `pyproject.toml`."""
 
@@ -36,6 +72,7 @@ class HypragentConfig(BaseModel):
     stacks: list[Stack] = Field(default_factory=default_stacks)
     web_framework: WebFramework | None = None
     vscode: VSCodeConfig = Field(default_factory=VSCodeConfig)
+    commits: CommitsConfig = Field(default_factory=CommitsConfig)
 
 
 def load_config(project_root: Path) -> HypragentConfig:

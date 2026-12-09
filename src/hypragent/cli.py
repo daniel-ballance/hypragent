@@ -13,6 +13,7 @@ from rich.table import Table
 from hypragent import __version__
 from hypragent.config import Stack, load_config
 from hypragent.fs import format_json
+from hypragent.hooks import check_hooks, sync_hooks
 from hypragent.vscode import check_vscode, sync_vscode
 
 
@@ -52,7 +53,19 @@ vscode_app = typer.Typer(
     add_completion=False,
     no_args_is_help=True,
 )
+commits_app = typer.Typer(
+    help="Validate Conventional Commits 1.0.0 messages, ranges, and revert hooks.",
+    add_completion=False,
+    no_args_is_help=True,
+)
+hooks_app = typer.Typer(
+    help="Keep `.githooks/` wrappers in strict parity with `hypragent`.",
+    add_completion=False,
+    no_args_is_help=True,
+)
 app.add_typer(vscode_app, name="vscode")
+app.add_typer(commits_app, name="commits")
+app.add_typer(hooks_app, name="hooks")
 
 console = Console()
 err_console = Console(stderr=True)
@@ -129,9 +142,9 @@ def init(
                 name=name,
                 profile=profile.value,
                 stacks=stacks,
-                web_framework=web_framework.value
-                if web_framework is not None
-                else None,
+                web_framework=(
+                    web_framework.value if web_framework is not None else None
+                ),
                 python_version=python,
                 with_ci=ci,
                 with_db=with_db,
@@ -228,3 +241,242 @@ def vscode_check(
 
     if issues:
         raise typer.Exit(code=1)
+
+
+@hooks_app.command("sync")
+def hooks_sync(
+    path: Annotated[Path, typer.Argument(help="Target project directory.")] = Path("."),
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Preview changes without modifying disk.")
+    ] = False,
+    activate: Annotated[
+        bool,
+        typer.Option(
+            "--activate/--no-activate",
+            help="Configure `git config --local core.hooksPath .githooks`.",
+        ),
+    ] = True,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit machine-readable JSON output.")
+    ] = False,
+) -> None:
+    """Write thin `.githooks/` wrappers and optionally activate `core.hooksPath`."""
+    root = path.resolve()
+    try:
+        config = load_config(root)
+        plans = sync_hooks(root, config, dry_run=dry_run, activate=activate)
+    except (RuntimeError, ValueError, OSError) as exc:
+        err_console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    if as_json:
+        payload: dict[str, object] = {
+            "project_root": str(root),
+            "dry_run": dry_run,
+            "files": [
+                {"path": p.path, "status": p.status, "drift": p.drift_reasons}
+                for p in plans
+            ],
+        }
+        typer.echo(format_json(payload).rstrip("\n"))
+        return
+
+    for plan in plans:
+        label = (
+            f"would_{plan.status}"
+            if dry_run and plan.status != "unchanged"
+            else plan.status
+        )
+        console.print(f"[cyan]{plan.path}[/cyan]: {label}")
+
+
+@hooks_app.command("check")
+def hooks_check(
+    path: Annotated[Path, typer.Argument(help="Target project directory.")] = Path("."),
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit machine-readable JSON output.")
+    ] = False,
+) -> None:
+    """Exit non-zero if `.githooks/` drifted from `hypragent`."""
+    root = path.resolve()
+    try:
+        config = load_config(root)
+        issues = check_hooks(root, config)
+    except (ValueError, OSError) as exc:
+        err_console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    if as_json:
+        payload: dict[str, object] = {"ok": not issues, "issues": issues}
+        typer.echo(format_json(payload).rstrip("\n"))
+    elif issues:
+        for issue in issues:
+            err_console.print(f"[red]DRIFT[/red] {issue}")
+        err_console.print("Run `hypragent hooks sync` to restore managed git hooks.")
+    else:
+        console.print("[green]Managed git hooks are in sync.[/green]")
+
+    if issues:
+        raise typer.Exit(code=1)
+
+
+@commits_app.command("check")
+def commits_check(
+    path: Annotated[Path, typer.Argument(help="Target repository directory.")] = Path(
+        "."
+    ),
+    file: Annotated[
+        Path | None, typer.Option("--file", help="Commit message file to validate.")
+    ] = None,
+    message: Annotated[
+        str | None,
+        typer.Option(
+            "--message", help="Single commit message or PR title to validate."
+        ),
+    ] = None,
+    check_range: Annotated[
+        bool,
+        typer.Option(
+            "--range",
+            help="Validate non-merge commits since merge-base with target branch.",
+        ),
+    ] = False,
+    base: Annotated[
+        str | None,
+        typer.Option("--base", help="Target branch/ref for `--range` merge-base."),
+    ] = None,
+    rev_range: Annotated[
+        str | None,
+        typer.Option("--rev-range", help="Explicit git revision range (e.g. A..B)."),
+    ] = None,
+    hook: Annotated[
+        bool,
+        typer.Option(
+            "--hook",
+            help="Run in git `commit-msg` hook mode (respects MERGE_HEAD & comments).",
+        ),
+    ] = False,
+    strip_comments: Annotated[
+        bool | None,
+        typer.Option(
+            "--strip-comments/--no-strip-comments",
+            help="Override comment/scissors stripping for `--file` or `--message`.",
+        ),
+    ] = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit machine-readable JSON output.")
+    ] = False,
+) -> None:
+    """Validate commit messages, PR titles, or git commit ranges."""
+    from hypragent.commits import (
+        check_git_range,
+        is_git_merge_in_progress,
+        resolve_git_comment_prefix,
+        should_strip_comments_for_hook,
+        validate_commit_message,
+    )
+
+    root = path.resolve()
+    modes = sum(
+        [
+            file is not None,
+            message is not None,
+            check_range or rev_range is not None or base is not None,
+        ]
+    )
+    if modes > 1:
+        err_console.print(
+            "[red]Error:[/red] Choose only one of `--file`, `--message`, or `--range`."
+        )
+        raise typer.Exit(code=2)
+
+    try:
+        config = load_config(root)
+        if file is not None or message is not None:
+            raw = (
+                file.read_text(encoding="utf-8")
+                if file is not None
+                else (message or "")
+            )
+            comment_prefix = resolve_git_comment_prefix(root) if hook else "#"
+            do_strip = (
+                strip_comments
+                if strip_comments is not None
+                else (should_strip_comments_for_hook(root) if hook else False)
+            )
+            is_merge = is_git_merge_in_progress(root) if hook else False
+            result = validate_commit_message(
+                raw,
+                config.commits,
+                is_hook=hook,
+                is_merge=is_merge,
+                comment_prefix=comment_prefix,
+                strip_comments=do_strip,
+            )
+            if as_json:
+                typer.echo(result.model_dump_json(indent=2))
+            elif result.ok:
+                if not hook:
+                    console.print(f"[green]OK[/green] {result.subject}")
+            else:
+                err_console.print(
+                    f"[red]INVALID[/red] {result.subject or '<empty message>'}"
+                )
+                for violation in result.violations:
+                    err_console.print(
+                        f"  [{violation.kind}:{violation.rule}] {violation.message}"
+                    )
+            if not result.ok:
+                raise typer.Exit(code=1)
+            return
+
+        range_result = check_git_range(
+            root, config.commits, base=base, rev_range=rev_range
+        )
+    except (ValueError, OSError) as exc:
+        err_console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    if as_json:
+        typer.echo(range_result.model_dump_json(indent=2))
+    elif range_result.ok:
+        console.print(
+            f"[green]OK[/green] {range_result.checked} commit(s) checked in "
+            f"{range_result.rev_range}."
+        )
+    else:
+        for item in range_result.commits:
+            if item.result.ok:
+                continue
+            err_console.print(
+                f"[red]INVALID[/red] {item.sha[:10]} {item.result.subject}"
+            )
+            for violation in item.result.violations:
+                err_console.print(
+                    f"  [{violation.kind}:{violation.rule}] {violation.message}"
+                )
+
+    if not range_result.ok:
+        raise typer.Exit(code=1)
+
+
+@commits_app.command("prepare")
+def commits_prepare(
+    msg_file: Annotated[Path, typer.Argument(help="Commit message file path.")],
+    source: Annotated[str, typer.Argument(help="Optional git commit source.")] = "",
+    sha: Annotated[str, typer.Argument(help="Optional git commit SHA.")] = "",
+    path: Annotated[Path, typer.Option("--path", help="Repository directory.")] = Path(
+        "."
+    ),
+) -> None:
+    """`prepare-commit-msg` hook handler (rewrites default `git revert` messages)."""
+    from hypragent.commits import prepare_commit_msg_file
+
+    _ = (source, sha)
+    root = path.resolve()
+    try:
+        config = load_config(root)
+        prepare_commit_msg_file(msg_file, root, config.commits)
+    except (ValueError, OSError) as exc:
+        err_console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=2) from exc

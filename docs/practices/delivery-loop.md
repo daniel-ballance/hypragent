@@ -40,12 +40,12 @@ During ordinary feature work, Stages 1–2 run continuously in the inner loop; t
 
 ### Conventional Commits
 
-Every commit message follows [Conventional Commits](https://www.conventionalcommits.org/) (`<type>[optional (scope)][optional !]: <description>`):
+Every commit message follows [Conventional Commits 1.0.0](https://www.conventionalcommits.org/) (`<type>[optional (scope)][optional !]: <description>`), with clear separation between **spec MUST rules** and **configurable project policy**:
 
-- Allowed types: `feat`, `fix`, `refactor`, `docs`, `test`, `perf`, `chore`, `ci`, `build`, `style`.
-- Keep the subject concise, imperative, and focused on *why* or *what changed*—one logical change per commit.
-- Machine-readable commit history gives both humans and coding agents fast, unambiguous signal when scanning `git log`, diagnosing regressions, or generating releases.
-- **Deterministic enforcement without bloat:** Track a lightweight POSIX `.githooks/commit-msg` hook activated via `make hooks` (`git config core.hooksPath .githooks`), and pair it with a `make check-commits` target so both local commits and CI enforce the format with zero external hook frameworks.
+- **Spec MUST rules (always enforced):** `<type>[(scope)][!]: <description>` header, blank line before body (Rule 6), git trailer footers in the final paragraph separated by a blank line (Rules 8–10), uppercase `BREAKING CHANGE: <description>` or `BREAKING-CHANGE: <description>` (Rules 12 & 16; never `#` separator, never empty).
+- **Project policy (configurable under `[tool.hypragent.commits]`):** Curated lowercase type list (including `revert` per the spec FAQ), lowercase scopes, no trailing period on the subject, line-length caps, and flagging mid-body `BREAKING CHANGE:` lines.
+- **Git-accurate hook behavior:** Detect merges via `MERGE_HEAD` (never `"Merge "` text), strip comments via `core.commentString`/`core.commentChar` and `>8` scissors (respecting `commit.cleanup = verbatim`), rewrite default `git revert` messages via `prepare-commit-msg` into `revert: <subject>` + `Refs: <sha>`, and allow `fixup!`/`squash!`/`amend!` in the local hook while **rejecting** them in range/CI checks so autosquash commits never land.
+- **One implementation, enforced in CI:** Hooks are thin wrappers around `hypragent commits check` (drift-checked via `hypragent hooks check`), because local hooks are only a convenience (`--no-verify` bypasses them). CI enforces commit ranges against the PR merge-base (never falling back to full history) and checks PR titles for squash-merge repos.
 
 ### Lean, high-signal `AGENTS.md`
 

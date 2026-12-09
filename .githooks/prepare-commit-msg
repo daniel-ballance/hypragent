@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+# Managed by hypragent (`hypragent hooks sync`). Do not hand-edit.
+set -eu
+if command -v hypragent >/dev/null 2>&1; then
+  exec hypragent commits prepare "$1" "${2:-}" "${3:-}"
+fi
+if [ -x ".venv/bin/hypragent" ]; then
+  exec .venv/bin/hypragent commits prepare "$1" "${2:-}" "${3:-}"
+fi
+exec uv run --quiet hypragent commits prepare "$1" "${2:-}" "${3:-}"
