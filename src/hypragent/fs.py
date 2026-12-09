@@ -7,7 +7,12 @@ import tempfile
 from pathlib import Path
 
 
-def atomic_write_text(path: Path, content: str) -> None:
+def atomic_write_text(
+    path: Path,
+    content: str,
+    *,
+    executable: bool = False,
+) -> None:
     """Write UTF-8 text atomically via a sibling temporary file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
@@ -20,7 +25,9 @@ def atomic_write_text(path: Path, content: str) -> None:
     ) as handle:
         temp_path = Path(handle.name)
         handle.write(content)
-    if path.exists():
+    if executable:
+        temp_path.chmod(0o755)
+    elif path.exists():
         temp_path.chmod(path.stat().st_mode & 0o777)
     temp_path.replace(path)
 
@@ -37,5 +44,5 @@ def read_json_object(path: Path) -> dict[str, object]:
 
 
 def format_json(data: dict[str, object]) -> str:
-    """Serialize a JSON object with deterministic 2-space indentation and trailing newline."""
+    """Serialize a JSON object with 2-space indentation and trailing newline."""
     return json.dumps(data, indent=2) + "\n"

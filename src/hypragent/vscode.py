@@ -24,7 +24,7 @@ class FilePlan(BaseModel):
 
 
 def desired_extensions(config: HypragentConfig) -> list[str]:
-    """Compute ordered, deduplicated VS Code extension recommendations for the active stacks."""
+    """Compute ordered, deduplicated VS Code extensions for the active stacks."""
     ordered: list[str] = []
 
     def add(extension_id: str) -> None:
@@ -85,7 +85,12 @@ def desired_settings(config: HypragentConfig) -> dict[str, object]:
         settings.update(
             {
                 "rust-analyzer.check.command": "clippy",
-                "rust-analyzer.check.extraArgs": ["--all-targets", "--", "-D", "warnings"],
+                "rust-analyzer.check.extraArgs": [
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
                 "[rust]": {
                     "editor.defaultFormatter": "rust-lang.rust-analyzer",
                     "editor.formatOnSave": True,
@@ -127,7 +132,7 @@ def merge_settings(
     existing: dict[str, object],
     managed: dict[str, object],
 ) -> dict[str, object]:
-    """Recursively merge managed keys into existing settings without clobbering user keys."""
+    """Recursively merge managed keys without clobbering unrelated user keys."""
     merged: dict[str, object] = deepcopy(existing)
     for key, managed_val in managed.items():
         current_val = merged.get(key)
@@ -144,11 +149,13 @@ def merge_extensions(
     existing: dict[str, object],
     required: list[str],
 ) -> dict[str, object]:
-    """Ensure all required extension IDs appear in `recommendations` while preserving extras."""
+    """Ensure required extension IDs appear in `recommendations`, keeping extras."""
     merged: dict[str, object] = deepcopy(existing)
     raw_recs = existing.get("recommendations")
     existing_recs = (
-        [item for item in raw_recs if isinstance(item, str)] if isinstance(raw_recs, list) else []
+        [item for item in raw_recs if isinstance(item, str)]
+        if isinstance(raw_recs, list)
+        else []
     )
 
     combined: list[str] = []
@@ -193,7 +200,7 @@ def _extensions_drift(existing: dict[str, object], required: list[str]) -> list[
 
 
 def plan_vscode_sync(project_root: Path, config: HypragentConfig) -> list[FilePlan]:
-    """Plan deterministic `.vscode/settings.json` and `.vscode/extensions.json` updates."""
+    """Plan deterministic `.vscode/` settings and extensions updates."""
     vscode_dir = project_root / ".vscode"
     plans: list[FilePlan] = []
 
@@ -205,7 +212,9 @@ def plan_vscode_sync(project_root: Path, config: HypragentConfig) -> list[FilePl
         merged_settings = merge_settings(current_settings, managed_settings)
         rendered = format_json(merged_settings)
         current_text = settings_path.read_text(encoding="utf-8")
-        status: PlanStatus = "update" if drift or current_text != rendered else "unchanged"
+        status: PlanStatus = (
+            "update" if drift or current_text != rendered else "unchanged"
+        )
     else:
         drift = ["file does not exist"]
         rendered = format_json(managed_settings)
@@ -262,7 +271,7 @@ def sync_vscode(
 
 
 def check_vscode(project_root: Path, config: HypragentConfig) -> list[str]:
-    """Return human-readable drift messages for `.vscode/` files (empty list means in sync)."""
+    """Return drift messages for `.vscode/` files (empty list means in sync)."""
     issues: list[str] = []
     for plan in plan_vscode_sync(project_root, config):
         for reason in plan.drift_reasons:

@@ -38,6 +38,15 @@ Stage 4: Performance
 
 During ordinary feature work, Stages 1–2 run continuously in the inner loop; the full 0 → 4 pass serves as a pre-release / polish gate.
 
+### Conventional Commits
+
+Every commit message follows [Conventional Commits](https://www.conventionalcommits.org/) (`<type>[optional (scope)][optional !]: <description>`):
+
+- Allowed types: `feat`, `fix`, `refactor`, `docs`, `test`, `perf`, `chore`, `ci`, `build`, `style`.
+- Keep the subject concise, imperative, and focused on *why* or *what changed*—one logical change per commit.
+- Machine-readable commit history gives both humans and coding agents fast, unambiguous signal when scanning `git log`, diagnosing regressions, or generating releases.
+- **Deterministic enforcement without bloat:** Track a lightweight POSIX `.githooks/commit-msg` hook activated via `make hooks` (`git config core.hooksPath .githooks`), and pair it with a `make check-commits` target so both local commits and CI enforce the format with zero external hook frameworks.
+
 ### Lean, high-signal `AGENTS.md`
 
 Every repository maintains a short, sharp `AGENTS.md` (prefer reading real code over duplicating prose):

@@ -39,7 +39,7 @@ class HypragentConfig(BaseModel):
 
 
 def load_config(project_root: Path) -> HypragentConfig:
-    """Load `[tool.hypragent]` from `<project_root>/pyproject.toml`, or return defaults."""
+    """Load `[tool.hypragent]` from `pyproject.toml`, or return defaults."""
     pyproject_path = project_root / "pyproject.toml"
     if not pyproject_path.is_file():
         return HypragentConfig()
@@ -62,4 +62,6 @@ def load_config(project_root: Path) -> HypragentConfig:
     try:
         return HypragentConfig.model_validate(raw_config)
     except ValidationError as exc:
-        raise ValueError(f"Invalid [tool.hypragent] in {pyproject_path}:\n{exc}") from exc
+        raise ValueError(
+            f"Invalid [tool.hypragent] in {pyproject_path}:\n{exc}"
+        ) from exc

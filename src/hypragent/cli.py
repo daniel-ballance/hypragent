@@ -40,7 +40,10 @@ class WebFrameworkChoice(StrEnum):
 
 app = typer.Typer(
     name="hypragent",
-    help="Cozy, strict, deterministic guardrails and bootstrapping for agentic development.",
+    help=(
+        "Cozy, strict, deterministic guardrails and bootstrapping for agentic"
+        " development."
+    ),
     add_completion=False,
     no_args_is_help=True,
 )
@@ -68,7 +71,8 @@ def init(
         str | None, typer.Option("--name", help="Explicit project distribution name.")
     ] = None,
     profile: Annotated[
-        ProfileChoice, typer.Option("--profile", help="Starter profile: lib, cli, or api.")
+        ProfileChoice,
+        typer.Option("--profile", help="Starter profile: lib, cli, or api."),
     ] = ProfileChoice.LIB,
     with_stack: Annotated[
         list[StackChoice] | None,
@@ -88,23 +92,29 @@ def init(
         str | None, typer.Option("--python", help="Python version passed to `uv init`.")
     ] = None,
     with_db: Annotated[
-        bool, typer.Option("--with-db", help="Include SQLModel in project dependencies.")
+        bool,
+        typer.Option("--with-db", help="Include SQLModel in project dependencies."),
     ] = False,
     ci: Annotated[
-        bool, typer.Option("--ci/--no-ci", help="Seed `.github/workflows/ci.yml` when absent.")
+        bool,
+        typer.Option(
+            "--ci/--no-ci", help="Seed `.github/workflows/ci.yml` when absent."
+        ),
     ] = True,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Preview changes without modifying disk.")
     ] = False,
     verify: Annotated[
         bool,
-        typer.Option("--verify/--no-verify", help="Run `uv sync` and Stage 1 checks after init."),
+        typer.Option(
+            "--verify/--no-verify", help="Run `uv sync` and Stage 1 checks after init."
+        ),
     ] = True,
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit machine-readable JSON output.")
     ] = False,
 ) -> None:
-    """Bootstrap a new project via `uv init` or adopt an existing repo non-destructively."""
+    """Bootstrap a new project via `uv init` or adopt an existing repo."""
     from hypragent.init_project import InitOptions, init_project
 
     stacks: list[Stack] = ["python"]
@@ -119,7 +129,9 @@ def init(
                 name=name,
                 profile=profile.value,
                 stacks=stacks,
-                web_framework=web_framework.value if web_framework is not None else None,
+                web_framework=web_framework.value
+                if web_framework is not None
+                else None,
                 python_version=python,
                 with_ci=ci,
                 with_db=with_db,
@@ -172,14 +184,19 @@ def vscode_sync(
             "project_root": str(root),
             "dry_run": dry_run,
             "files": [
-                {"path": p.path, "status": p.status, "drift": p.drift_reasons} for p in plans
+                {"path": p.path, "status": p.status, "drift": p.drift_reasons}
+                for p in plans
             ],
         }
         typer.echo(format_json(payload).rstrip("\n"))
         return
 
     for plan in plans:
-        label = f"would_{plan.status}" if dry_run and plan.status != "unchanged" else plan.status
+        label = (
+            f"would_{plan.status}"
+            if dry_run and plan.status != "unchanged"
+            else plan.status
+        )
         console.print(f"[cyan]{plan.path}[/cyan]: {label}")
 
 

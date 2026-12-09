@@ -29,12 +29,11 @@ dev = [
 
 [tool.ruff]
 target-version = "py312"
-line-length = 100
+line-length = 88
 src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "TID251", "RUF"]
-ignore = ["E501"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "argparse".msg = "Use Typer and Rich for CLI commands."

@@ -23,7 +23,9 @@ from hypragent.vscode import (
 runner = CliRunner()
 
 _USER_KEYS = st.text(
-    alphabet=st.characters(whitelist_categories=("Ll", "Lu", "Nd"), whitelist_characters="._-"),
+    alphabet=st.characters(
+        whitelist_categories=("Ll", "Lu", "Nd"), whitelist_characters="._-"
+    ),
     min_size=1,
     max_size=24,
 ).map(lambda suffix: f"userCustom.{suffix}")
@@ -63,7 +65,9 @@ def test_merge_settings_is_idempotent_and_preserves_user_keys(
 @given(
     existing_recs=st.lists(
         st.text(
-            alphabet=st.characters(whitelist_categories=("Ll", "Nd"), whitelist_characters=".-"),
+            alphabet=st.characters(
+                whitelist_categories=("Ll", "Nd"), whitelist_characters=".-"
+            ),
             min_size=3,
             max_size=20,
         ),
@@ -96,9 +100,13 @@ def test_merge_extensions_is_idempotent_and_deduplicated(
     assert once["unwantedRecommendations"] == ["ms-python.vscode-pylance"]
 
 
-def test_vscode_sync_and_check_roundtrip_preserves_unrelated_settings(tmp_path: Path) -> None:
+def test_vscode_sync_and_check_roundtrip_preserves_unrelated_settings(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.hypragent]\nstacks = ["python", "rust-pyo3", "typescript-web"]\nweb_framework = "svelte"\n',
+        "[tool.hypragent]\n"
+        'stacks = ["python", "rust-pyo3", "typescript-web"]\n'
+        'web_framework = "svelte"\n',
         encoding="utf-8",
     )
     vscode_dir = tmp_path / ".vscode"
@@ -128,12 +136,16 @@ def test_vscode_sync_and_check_roundtrip_preserves_unrelated_settings(tmp_path: 
     synced = runner.invoke(app, ["vscode", "sync", str(tmp_path)])
     assert synced.exit_code == 0
 
-    settings_data = json.loads((vscode_dir / "settings.json").read_text(encoding="utf-8"))
+    settings_data = json.loads(
+        (vscode_dir / "settings.json").read_text(encoding="utf-8")
+    )
     assert settings_data["editor.fontSize"] == 15
     assert settings_data["python.languageServer"] == "None"
     assert settings_data["rust-analyzer.check.command"] == "clippy"
     assert settings_data["oxc.typeAware"] is True
-    assert settings_data["[svelte]"]["editor.defaultFormatter"] == "svelte.svelte-vscode"
+    assert (
+        settings_data["[svelte]"]["editor.defaultFormatter"] == "svelte.svelte-vscode"
+    )
 
     ext_data = json.loads((vscode_dir / "extensions.json").read_text(encoding="utf-8"))
     assert {
@@ -153,7 +165,9 @@ def test_vscode_sync_and_check_roundtrip_preserves_unrelated_settings(tmp_path: 
     # Second sync reports unchanged files.
     second = sync_vscode(
         tmp_path,
-        HypragentConfig(stacks=["python", "rust-pyo3", "typescript-web"], web_framework="svelte"),
+        HypragentConfig(
+            stacks=["python", "rust-pyo3", "typescript-web"], web_framework="svelte"
+        ),
     )
     assert all(plan.status == "unchanged" for plan in second)
     assert (

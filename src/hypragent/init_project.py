@@ -6,13 +6,14 @@ import os
 import re
 import subprocess
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 import tomlkit
 from pydantic import BaseModel, Field
-from tomlkit.container import Container
-from tomlkit.items import Array, Table
+from tomlkit.container import Container, OutOfOrderTableProxy
+from tomlkit.items import AbstractTable, Array
 
 from hypragent.config import (
     HypragentConfig,
@@ -28,7 +29,9 @@ from hypragent.templates import (
     render_api_module,
     render_ci_workflow,
     render_cli_module,
+    render_commit_msg_hook,
     render_gitignore,
+    render_makefile,
     render_package_init,
     render_readme_md,
     render_settings_module,
@@ -113,7 +116,9 @@ def to_package_name(project_name: str) -> str:
     """Convert a project distribution name into a valid Python import package name."""
     cleaned = re.sub(r"[^A-Za-z0-9_]+", "_", project_name).strip("_").lower()
     if not cleaned or cleaned[0].isdigit():
-        raise ValueError(f"Cannot derive a valid Python package name from {project_name!r}.")
+        raise ValueError(
+            f"Cannot derive a valid Python package name from {project_name!r}."
+        )
     return cleaned
 
 
@@ -122,22 +127,32 @@ def _req_key(requirement: str) -> str:
     return normalize_dist_name(match.group(1)) if match else requirement.strip().lower()
 
 
-def _ensure_table(parent: Container | Table, *keys: str) -> Table:
-    current: Container | Table = parent
-    for key in keys:
+TableLike = Container | AbstractTable | OutOfOrderTableProxy
+_TABLE_TYPES = (Container, AbstractTable, OutOfOrderTableProxy)
+
+
+def _ensure_table(parent: TableLike, *keys: str) -> TableLike:
+    current: TableLike = parent
+    for index, key in enumerate(keys):
         existing = current.get(key)
         if existing is None:
-            table = tomlkit.table()
+            table = tomlkit.table(is_super_table=index < len(keys) - 1)
             current[key] = table
             current = table
-        elif isinstance(existing, Table):
+        elif isinstance(existing, _TABLE_TYPES):
             current = existing
         else:
             raise ValueError(f"Expected TOML table at `{'.'.join(keys)}`.")
-    return cast(Table, current)
+    return current
 
 
-def _ensure_list_items(parent: Table, key: str, items: Sequence[str], *, by_req: bool) -> None:
+def _ensure_list_items(
+    parent: TableLike,
+    key: str,
+    items: Sequence[str],
+    *,
+    by_req: bool,
+) -> None:
     if not items:
         return
     existing = parent.get(key)
@@ -158,14 +173,14 @@ def _ensure_list_items(parent: Table, key: str, items: Sequence[str], *, by_req:
             seen.add(token)
 
 
-def _set_default(table: Table, key: str, value: object) -> None:
+def _set_default(table: TableLike, key: str, value: object) -> None:
     if key not in table:
         table[key] = value
 
 
 def _infer_ruff_target(doc: tomlkit.TOMLDocument) -> str:
     project = doc.get("project")
-    if isinstance(project, Table):
+    if isinstance(project, _TABLE_TYPES):
         requires = project.get("requires-python")
         if isinstance(requires, str):
             match = _PY_VERSION_RE.search(requires)
@@ -184,7 +199,7 @@ def merge_pyproject_toml(
     web_framework: WebFramework | None,
     with_db: bool,
 ) -> str:
-    """Merge strict hypragent defaults into `pyproject.toml` while preserving comments and formatting."""
+    """Merge strict hypragent defaults into `pyproject.toml`, preserving comments."""
     doc = tomlkit.parse(raw_toml)
     project = _ensure_table(doc, "project")
 
@@ -203,44 +218,46 @@ def merge_pyproject_toml(
         dev_deps.append("httpx>=0.28.0")
     _ensure_list_items(dep_groups, "dev", sorted(dev_deps), by_req=True)
 
-    tool = _ensure_table(doc, "tool")
-
-    ruff = _ensure_table(tool, "ruff")
+    ruff = _ensure_table(doc, "tool", "ruff")
     _set_default(ruff, "target-version", _infer_ruff_target(doc))
-    _set_default(ruff, "line-length", 100)
+    _set_default(ruff, "line-length", 88)
     _set_default(ruff, "src", ["src", "tests"])
 
-    ruff_lint = _ensure_table(ruff, "lint")
-    _set_default(ruff_lint, "select", ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "TID251", "RUF"])
-    _set_default(ruff_lint, "ignore", ["E501"])
+    ruff_lint = _ensure_table(doc, "tool", "ruff", "lint")
+    _set_default(
+        ruff_lint,
+        "select",
+        ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "TID251", "RUF"],
+    )
 
-    banned_parent = _ensure_table(ruff_lint, "flake8-tidy-imports", "banned-api")
+    banned_parent = _ensure_table(
+        doc, "tool", "ruff", "lint", "flake8-tidy-imports", "banned-api"
+    )
     for mod, msg in _BANNED_APIS.items():
         if mod not in banned_parent:
             inline = tomlkit.inline_table()
             inline.append("msg", msg)
             banned_parent[mod] = inline
 
-    ty = _ensure_table(tool, "ty")
-    ty_terminal = _ensure_table(ty, "terminal")
+    ty_terminal = _ensure_table(doc, "tool", "ty", "terminal")
     _set_default(ty_terminal, "error-on-warning", True)
-    ty_rules = _ensure_table(ty, "rules")
+    ty_rules = _ensure_table(doc, "tool", "ty", "rules")
     _set_default(ty_rules, "all", "error")
 
-    pytest_ini = _ensure_table(tool, "pytest", "ini_options")
+    pytest_ini = _ensure_table(doc, "tool", "pytest", "ini_options")
     _set_default(pytest_ini, "testpaths", ["tests"])
     _set_default(pytest_ini, "addopts", ["--strict-markers", "--strict-config", "-ra"])
 
-    rumdl = _ensure_table(tool, "rumdl")
+    rumdl = _ensure_table(doc, "tool", "rumdl")
     _set_default(rumdl, "disable", ["MD013"])
-    rumdl_md029 = _ensure_table(rumdl, "MD029")
+    rumdl_md029 = _ensure_table(doc, "tool", "rumdl", "MD029")
     _set_default(rumdl_md029, "style", "ordered")
 
-    hypr = _ensure_table(tool, "hypragent")
+    hypr = _ensure_table(doc, "tool", "hypragent")
     _set_default(hypr, "stacks", list(stacks))
     if web_framework is not None:
         _set_default(hypr, "web_framework", web_framework)
-    hypr_vscode = _ensure_table(hypr, "vscode")
+    hypr_vscode = _ensure_table(doc, "tool", "hypragent", "vscode")
     _set_default(hypr_vscode, "sync", True)
 
     rendered = tomlkit.dumps(doc)
@@ -248,7 +265,7 @@ def merge_pyproject_toml(
 
 
 def _clean_uv_env() -> dict[str, str]:
-    """Strip outer virtualenv/project vars so inner `uv` commands target the new project."""
+    """Strip outer virtualenv/project vars so inner `uv` targets the new repo."""
     env = dict(os.environ)
     env.pop("VIRTUAL_ENV", None)
     env.pop("UV_PROJECT", None)
@@ -279,7 +296,11 @@ def _resolve_project_identity(root: Path, explicit_name: str | None) -> tuple[st
     elif pyproject.is_file():
         doc = tomlkit.parse(pyproject.read_text(encoding="utf-8"))
         project_table = doc.get("project")
-        raw = project_table.get("name") if isinstance(project_table, Table) else None
+        raw = (
+            project_table.get("name")
+            if isinstance(project_table, _TABLE_TYPES)
+            else None
+        )
         project_name = (
             normalize_dist_name(str(raw))
             if isinstance(raw, str) and raw
@@ -290,24 +311,41 @@ def _resolve_project_identity(root: Path, explicit_name: str | None) -> tuple[st
     return project_name, to_package_name(project_name)
 
 
-def _seed_file(
-    root: Path,
-    rel_path: str,
-    content: str,
-    *,
-    overwrite: bool,
-    dry_run: bool,
-) -> FileAction:
-    target = root / rel_path
+@dataclass(slots=True, frozen=True)
+class _SeedFile:
+    path: str
+    content: str
+    overwrite: bool = False
+    executable: bool = False
+
+
+def _seed_file(root: Path, seed: _SeedFile, *, dry_run: bool) -> FileAction:
+    target = root / seed.path
     exists = target.is_file()
-    if exists and not overwrite:
-        return FileAction(path=rel_path, kind="skipped_existing")
-    if exists and target.read_text(encoding="utf-8") == content:
-        return FileAction(path=rel_path, kind="unchanged")
+    if exists and not seed.overwrite:
+        return FileAction(path=seed.path, kind="skipped_existing")
+    if exists and target.read_text(encoding="utf-8") == seed.content:
+        return FileAction(path=seed.path, kind="unchanged")
     if dry_run:
-        return FileAction(path=rel_path, kind="would_update" if exists else "would_create")
-    atomic_write_text(target, content)
-    return FileAction(path=rel_path, kind="updated" if exists else "created")
+        return FileAction(
+            path=seed.path, kind="would_update" if exists else "would_create"
+        )
+    atomic_write_text(target, seed.content, executable=seed.executable)
+    return FileAction(path=seed.path, kind="updated" if exists else "created")
+
+
+def _activate_git_hooks(root: Path) -> None:
+    if not (root / ".git").exists():
+        return
+    current = subprocess.run(
+        ["git", "config", "--local", "--get", "core.hooksPath"],
+        cwd=root,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if current.returncode != 0 or not current.stdout.strip():
+        _run_cmd(["git", "config", "--local", "core.hooksPath", ".githooks"], cwd=root)
 
 
 def _build_seed_map(
@@ -316,42 +354,61 @@ def _build_seed_map(
     options: InitOptions,
     *,
     greenfield: bool,
-) -> list[tuple[str, str, bool]]:
-    seeds: list[tuple[str, str, bool]] = [
-        (".gitignore", render_gitignore(options.stacks), greenfield),
-        ("AGENTS.md", render_agents_md(project_name, package_name, options.profile), False),
-        ("README.md", render_readme_md(project_name, package_name, options.profile), False),
+) -> list[_SeedFile]:
+    seeds: list[_SeedFile] = [
+        _SeedFile(".gitignore", render_gitignore(options.stacks), overwrite=greenfield),
+        _SeedFile(".githooks/commit-msg", render_commit_msg_hook(), executable=True),
+        _SeedFile("Makefile", render_makefile(project_name)),
+        _SeedFile(
+            "AGENTS.md",
+            render_agents_md(project_name, package_name, options.profile),
+        ),
+        _SeedFile(
+            "README.md",
+            render_readme_md(project_name, package_name, options.profile),
+        ),
     ]
     if options.with_ci:
-        seeds.append((".github/workflows/ci.yml", render_ci_workflow(), False))
+        seeds.append(_SeedFile(".github/workflows/ci.yml", render_ci_workflow()))
 
     if greenfield:
-        seeds.append((f"src/{package_name}/__init__.py", render_package_init(project_name), True))
+        seeds.append(
+            _SeedFile(
+                f"src/{package_name}/__init__.py",
+                render_package_init(project_name),
+                overwrite=True,
+            )
+        )
         if options.profile == "cli":
             seeds.append(
-                (
+                _SeedFile(
                     f"src/{package_name}/settings.py",
                     render_settings_module(project_name, package_name),
-                    False,
                 )
             )
             seeds.append(
-                (f"src/{package_name}/cli.py", render_cli_module(project_name, package_name), False)
+                _SeedFile(
+                    f"src/{package_name}/cli.py",
+                    render_cli_module(project_name, package_name),
+                )
             )
         elif options.profile == "api":
             seeds.append(
-                (
+                _SeedFile(
                     f"src/{package_name}/settings.py",
                     render_settings_module(project_name, package_name),
-                    False,
                 )
             )
-            seeds.append((f"src/{package_name}/api.py", render_api_module(project_name), False))
+            seeds.append(
+                _SeedFile(
+                    f"src/{package_name}/api.py",
+                    render_api_module(project_name),
+                )
+            )
         seeds.append(
-            (
+            _SeedFile(
                 "tests/test_smoke.py",
                 render_smoke_test(project_name, package_name, options.profile),
-                False,
             )
         )
     return seeds
@@ -360,6 +417,7 @@ def _build_seed_map(
 def _run_verification(root: Path, config: HypragentConfig) -> list[str]:
     steps: list[tuple[str, list[str]]] = [
         ("uv sync", ["uv", "sync"]),
+        ("ruff format --check", ["uv", "run", "ruff", "format", "--check", "."]),
         ("ruff check", ["uv", "run", "ruff", "check", "."]),
         ("ty check", ["uv", "run", "ty", "check"]),
         ("rumdl check", ["uv", "run", "rumdl", "check", "."]),
@@ -378,11 +436,13 @@ def _run_verification(root: Path, config: HypragentConfig) -> list[str]:
 
 
 def init_project(options: InitOptions) -> InitResult:
-    """Bootstrap a greenfield repo via `uv init` or adopt an existing repo non-destructively."""
+    """Bootstrap a greenfield repo via `uv init` or adopt an existing repo."""
     root = options.target_dir.resolve()
     pyproject_path = root / "pyproject.toml"
     greenfield = not pyproject_path.is_file()
-    mode: Literal["greenfield", "brownfield"] = "greenfield" if greenfield else "brownfield"
+    mode: Literal["greenfield", "brownfield"] = (
+        "greenfield" if greenfield else "brownfield"
+    )
 
     project_name, package_name = _resolve_project_identity(root, options.name)
     actions: list[FileAction] = []
@@ -438,18 +498,21 @@ def init_project(options: InitOptions) -> InitResult:
             atomic_write_text(pyproject_path, merged)
             actions.append(FileAction(path="pyproject.toml", kind="updated"))
 
-    for rel_path, content, overwrite in _build_seed_map(
+    for seed in _build_seed_map(
         project_name,
         package_name,
         options,
         greenfield=greenfield,
     ):
-        actions.append(
-            _seed_file(root, rel_path, content, overwrite=overwrite, dry_run=options.dry_run)
-        )
+        actions.append(_seed_file(root, seed, dry_run=options.dry_run))
+
+    if not options.dry_run:
+        _activate_git_hooks(root)
 
     config = (
-        HypragentConfig(stacks=list(options.stacks), web_framework=options.web_framework)
+        HypragentConfig(
+            stacks=list(options.stacks), web_framework=options.web_framework
+        )
         if options.dry_run and greenfield
         else load_config(root)
     )
