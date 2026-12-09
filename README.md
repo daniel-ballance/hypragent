@@ -32,3 +32,4 @@ Language-agnostic principles come first, paired with language-specific golden st
   - [TypeScript, React Web & Svelte](docs/stacks/typescript-web.md) — Strict TS, `pnpm`/`vite`/`vitest`/`oxlint`/`knip`/`fast-check`, thin UI shells, and live browser truth.
 - **Architecture**
   - [Python Toolkit Design](docs/architecture/python-toolkit-design.md) — Bridging from "what" to "how": deterministic CLI engine, portable skills, `[tool.hypragent]` config surface, and `.vscode/` sync.
+  - [Web Toolkit Design](docs/architecture/web-toolkit-design.md) — TypeScript, React Web & Svelte topologies, minimal 3-file web config, cross-stack wire parity, and web `.vscode/` sync.
