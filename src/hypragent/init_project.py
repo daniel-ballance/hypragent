@@ -103,6 +103,7 @@ class InitResult(BaseModel):
     project_name: str
     package_name: str
     actions: list[FileAction]
+    notes: list[str] = Field(default_factory=list)
     verified: bool = False
     verify_steps: list[str] = Field(default_factory=list)
 
@@ -227,8 +228,25 @@ def merge_pyproject_toml(
     _set_default(
         ruff_lint,
         "select",
-        ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "TID251", "RUF"],
+        [
+            "E",
+            "F",
+            "W",
+            "I",
+            "B",
+            "UP",
+            "SIM",
+            "C4",
+            "C90",
+            "PLR0912",
+            "PLR0915",
+            "PERF",
+            "TID251",
+            "RUF",
+        ],
     )
+    ruff_mccabe = _ensure_table(doc, "tool", "ruff", "lint", "mccabe")
+    _set_default(ruff_mccabe, "max-complexity", 15)
 
     banned_parent = _ensure_table(
         doc, "tool", "ruff", "lint", "flake8-tidy-imports", "banned-api"
@@ -425,54 +443,44 @@ def _run_verification(root: Path, config: HypragentConfig) -> list[str]:
     return completed
 
 
-def init_project(options: InitOptions) -> InitResult:
-    """Bootstrap a greenfield repo via `uv init` or adopt an existing repo."""
-    root = options.target_dir.resolve()
+def _plan_status_to_action(status: str, *, dry_run: bool) -> ActionKind:
+    if status == "unchanged":
+        return "unchanged"
+    if dry_run:
+        return "would_create" if status == "create" else "would_update"
+    return "created" if status == "create" else "updated"
+
+
+def _prepare_pyproject(
+    root: Path,
+    *,
+    project_name: str,
+    package_name: str,
+    options: InitOptions,
+    greenfield: bool,
+) -> FileAction:
     pyproject_path = root / "pyproject.toml"
-    greenfield = not pyproject_path.is_file()
-    mode: Literal["greenfield", "brownfield"] = (
-        "greenfield" if greenfield else "brownfield"
-    )
-
-    project_name, package_name = _resolve_project_identity(root, options.name)
-    actions: list[FileAction] = []
-
     if greenfield:
         if options.dry_run:
-            actions.append(FileAction(path="pyproject.toml", kind="would_create"))
-        else:
-            root.mkdir(parents=True, exist_ok=True)
-            backend = "maturin" if "rust-pyo3" in options.stacks else "uv"
-            uv_cmd = [
-                "uv",
-                "init",
-                "--lib",
-                "--build-backend",
-                backend,
-                "--no-workspace",
-                "--no-readme",
-                "--name",
-                project_name,
-            ]
-            if options.python_version is not None and options.python_version != "":
-                uv_cmd.extend(["--python", options.python_version])
-            _run_cmd(uv_cmd, cwd=root)
-
-            merged = merge_pyproject_toml(
-                pyproject_path.read_text(encoding="utf-8"),
-                project_name=project_name,
-                package_name=package_name,
-                profile=options.profile,
-                stacks=options.stacks,
-                web_framework=options.web_framework,
-                with_db=options.with_db,
-            )
-            atomic_write_text(pyproject_path, merged)
-            actions.append(FileAction(path="pyproject.toml", kind="created"))
-    else:
-        existing_toml = pyproject_path.read_text(encoding="utf-8")
+            return FileAction(path="pyproject.toml", kind="would_create")
+        root.mkdir(parents=True, exist_ok=True)
+        backend = "maturin" if "rust-pyo3" in options.stacks else "uv"
+        uv_cmd = [
+            "uv",
+            "init",
+            "--lib",
+            "--build-backend",
+            backend,
+            "--no-workspace",
+            "--no-readme",
+            "--name",
+            project_name,
+        ]
+        if options.python_version is not None and options.python_version != "":
+            uv_cmd.extend(["--python", options.python_version])
+        _run_cmd(uv_cmd, cwd=root)
         merged = merge_pyproject_toml(
-            existing_toml,
+            pyproject_path.read_text(encoding="utf-8"),
             project_name=project_name,
             package_name=package_name,
             profile=options.profile,
@@ -480,21 +488,54 @@ def init_project(options: InitOptions) -> InitResult:
             web_framework=options.web_framework,
             with_db=options.with_db,
         )
-        if merged == existing_toml:
-            actions.append(FileAction(path="pyproject.toml", kind="unchanged"))
-        elif options.dry_run:
-            actions.append(FileAction(path="pyproject.toml", kind="would_update"))
-        else:
-            atomic_write_text(pyproject_path, merged)
-            actions.append(FileAction(path="pyproject.toml", kind="updated"))
+        atomic_write_text(pyproject_path, merged)
+        return FileAction(path="pyproject.toml", kind="created")
 
-    for seed in _build_seed_map(
-        project_name,
-        package_name,
-        options,
-        greenfield=greenfield,
-    ):
-        actions.append(_seed_file(root, seed, dry_run=options.dry_run))
+    existing_toml = pyproject_path.read_text(encoding="utf-8")
+    merged = merge_pyproject_toml(
+        existing_toml,
+        project_name=project_name,
+        package_name=package_name,
+        profile=options.profile,
+        stacks=options.stacks,
+        web_framework=options.web_framework,
+        with_db=options.with_db,
+    )
+    if merged == existing_toml:
+        return FileAction(path="pyproject.toml", kind="unchanged")
+    if options.dry_run:
+        return FileAction(path="pyproject.toml", kind="would_update")
+    atomic_write_text(pyproject_path, merged)
+    return FileAction(path="pyproject.toml", kind="updated")
+
+
+def init_project(options: InitOptions) -> InitResult:
+    """Bootstrap a greenfield repo via `uv init` or adopt an existing repo."""
+    root = options.target_dir.resolve()
+    greenfield = not (root / "pyproject.toml").is_file()
+    mode: Literal["greenfield", "brownfield"] = (
+        "greenfield" if greenfield else "brownfield"
+    )
+    project_name, package_name = _resolve_project_identity(root, options.name)
+
+    actions: list[FileAction] = [
+        _prepare_pyproject(
+            root,
+            project_name=project_name,
+            package_name=package_name,
+            options=options,
+            greenfield=greenfield,
+        )
+    ]
+    actions.extend(
+        _seed_file(root, seed, dry_run=options.dry_run)
+        for seed in _build_seed_map(
+            project_name,
+            package_name,
+            options,
+            greenfield=greenfield,
+        )
+    )
 
     config = (
         HypragentConfig(
@@ -503,27 +544,32 @@ def init_project(options: InitOptions) -> InitResult:
         if options.dry_run and greenfield
         else load_config(root)
     )
-    for hook_plan in sync_hooks(root, config, dry_run=options.dry_run, activate=True):
-        hook_kind: ActionKind
-        if hook_plan.status == "unchanged":
-            hook_kind = "unchanged"
-        elif options.dry_run:
-            hook_kind = (
-                "would_create" if hook_plan.status == "create" else "would_update"
-            )
-        else:
-            hook_kind = "created" if hook_plan.status == "create" else "updated"
-        actions.append(FileAction(path=hook_plan.path, kind=hook_kind))
-
-    for plan in sync_vscode(root, config, dry_run=options.dry_run):
-        kind: ActionKind
-        if plan.status == "unchanged":
-            kind = "unchanged"
-        elif options.dry_run:
-            kind = "would_create" if plan.status == "create" else "would_update"
-        else:
-            kind = "created" if plan.status == "create" else "updated"
-        actions.append(FileAction(path=plan.path, kind=kind))
+    hook_sync = sync_hooks(
+        root,
+        config,
+        dry_run=options.dry_run,
+        activate=True,
+        skip_if_multi_worktree=True,
+    )
+    actions.extend(
+        FileAction(
+            path=plan.path,
+            kind=_plan_status_to_action(plan.status, dry_run=options.dry_run),
+        )
+        for plan in hook_sync.plans
+    )
+    notes = (
+        [hook_sync.activation.message]
+        if hook_sync.activation.message is not None
+        else []
+    )
+    actions.extend(
+        FileAction(
+            path=plan.path,
+            kind=_plan_status_to_action(plan.status, dry_run=options.dry_run),
+        )
+        for plan in sync_vscode(root, config, dry_run=options.dry_run)
+    )
 
     verified = False
     verify_steps: list[str] = []
@@ -537,6 +583,7 @@ def init_project(options: InitOptions) -> InitResult:
         project_name=project_name,
         package_name=package_name,
         actions=actions,
+        notes=notes,
         verified=verified,
         verify_steps=verify_steps,
     )

@@ -24,7 +24,7 @@ Reach for stdlib before adding any dependency:
 | Subprocesses | `subprocess` / `asyncio.create_subprocess_exec` | Prefer argv lists over `shell=True`. |
 | TOML (read-only) | `tomllib` | Zero dependencies for reading config/manifests. |
 | Lightweight internal structs | `dataclasses` (`slots=True`, `frozen=True`) | For pure internal value objects that don't cross I/O boundaries. |
-| Timing & import profiling | `time.perf_counter`, `python -X importtime` | Always the first step before reaching for external profilers. |
+| Timing & import profiling | `time.perf_counter`, `python -X importtime`, `profiling.sampling` *(3.15+)* | Always the first step before reaching for external profilers. |
 | Logging (core) | `logging` | Keep structured formatting and secret redaction centralized in one telemetry/logging module. |
 
 ## Blessed External Go-Tos
@@ -34,12 +34,14 @@ When stdlib falls short, standardize on one library per category and ban competi
 | Use case | Go-to | Avoid / Standardize Away From |
 |---|---|---|
 | Env, lockfile & workspaces | `uv` + `uv_build` *(Astral)* | `pip`, `poetry`, `pipenv`, `setuptools` (unless forced by legacy build) |
-| Linting & formatting | `ruff` *(Astral, strict rules + `TID251`)* | `flake8`, `black`, `isort` |
+| Linting & formatting | `ruff` *(Astral, strict rules + `C90`, `PLR0912`, `PLR0915`, `PERF`, `TID251`)* | `flake8`, `black`, `isort` |
 | Markdown linting & formatting | `rumdl` *(configured in `[tool.rumdl]`, with `ruff` for fenced Python blocks)* | `markdownlint`, unlinted `README`/`AGENTS`/`SKILL` docs |
-| Static type checking | `ty` *(Astral, strict config)* | Untyped code or multiple competing checkers |
+| Static type checking | `ty` *(Astral, strict config + per-file `[[tool.ty.overrides]]` debt ratchet)* | Untyped code or multiple competing checkers |
 | Testing | `pytest` *(strict markers/config)* | `unittest` boilerplate |
 | Property-based testing | `hypothesis` | Hand-rolled random fuzz loops |
-| Dead code detection | *(confirm: `vulture` vs. `skylos`)* | Leaving unused code unmonitored |
+| Dead code detection | `vulture` | Leaving unused functions, classes, and branches unmonitored |
+| Dependency hygiene | `deptry` | Unused, missing, or accidental transitive imports |
+| Architecture layer contracts | `import-linter` | Undocumented cross-layer imports leaking between modules |
 | CLI & terminal formatting | `typer` *(tiangolo)* + `rich` | `argparse`, raw `click`, `pydantic-settings` `CliApp` *(exception: zero-dep standalone scripts)* |
 | Interactive TUI | `textual` | Ad-hoc curses / raw ANSI loops |
 | Data validation & wire schemas | `pydantic` (`BaseModel`, `TypeAdapter`, `pydantic_core`) | `dataclasses.asdict` + manual `json` validation, `marshmallow`, `attrs` for I/O schemas |
@@ -61,14 +63,15 @@ When stdlib falls short, standardize on one library per category and ban competi
    - Fewer config files means fewer places for human settings, editor extensions, and coding agents to drift apart.
 
 2. **Strict deterministic configs by default:**
-   - Run `ty` in strict mode and `ruff` with strict correctness, simplification, unused-code, and `TID251` banned-API rules (warnings treated as errors in gates).
+   - Run `ty` in strict mode (`all = "error"`, `error-on-warning = true`), using per-file `[[tool.ty.overrides]]` only as a shrinking brownfield debt ratchet.
+   - Run `ruff` at 88-char line length with `E501`, complexity/performance rules (`C90`, `PLR0912`, `PLR0915`, `PERF`), and `TID251` banned-API rules, plus `ruff format --check .`.
    - Run `pytest` with strict config/markers so typos and silent skips fail loudly.
    - Use strict Pydantic models at external boundaries where silent coercion would mask bugs.
 
 3. **Startup & lazy-import hygiene:**
    - Entrypoints (`cli/`) and leaf utility modules must never eagerly import heavy runtime, UI, network, SDK, or telemetry libraries at module top level.
-   - On Python 3.15+, use PEP 810 `lazy import` cleanly; on earlier versions, defer imports inside functions or lazy module facades.
-   - Verify cold startup and forbidden eager imports with `python -X importtime`.
+   - Enforce startup budgets deterministically by testing which modules appear in `sys.modules` after importing leaf packages or invoking `--help` (zero timing flakiness), paired with `python -X importtime` and Python 3.15's `profiling.sampling`.
+   - On Python 3.14+, drop boilerplate `from __future__ import annotations` (PEP 649 deferred evaluation is native); on Python 3.15+, prefer PEP 810 `lazy import`, `frozendict`, and closed `TypedDict` where they tighten invariants.
 
 4. **Lean core dependencies, explicit extras:**
    - Optional integrations (providers, telemetry, browser/MCP adapters) live in `[project.optional-dependencies]`, never in core `dependencies`.

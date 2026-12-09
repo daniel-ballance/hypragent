@@ -157,6 +157,19 @@ def test_ordinary_prose_wrapping_onto_breaking_change_passes() -> None:
     assert validate_commit_message(wrapped_end, _DEFAULT_CFG).ok
 
 
+@pytest.mark.parametrize("token", ["BREAKING CHANGE", "BREAKING-CHANGE"])
+def test_bare_uppercase_breaking_change_line_is_flagged_by_policy(token: str) -> None:
+    msg = f"feat(api): drop v1\n\nRefs: 1\n{token}\n"
+    strict = validate_commit_message(msg, CommitsConfig())
+    assert not strict.ok
+    assert "policy:bare-breaking-change" in {v.rule for v in strict.violations}
+
+    relaxed = validate_commit_message(
+        msg, CommitsConfig(forbid_bare_breaking_change=False)
+    )
+    assert relaxed.ok
+
+
 def test_forbid_mid_body_breaking_change_is_configurable() -> None:
     msg = (
         "feat(api): remove v1\n\n"
@@ -257,6 +270,43 @@ def test_cleanup_git_message_cuts_scissors_and_respects_custom_comment_char() ->
     assert cleaned == "feat(core): add cache\n\nBody paragraph."
 
 
+def test_cleanup_git_message_handles_whitespace_scissors_verbatim_and_auto() -> None:
+    # whitespace mode keeps `#` lines intact (so a `#` first line stays the subject).
+    ws_raw = "# heading\n\nfeat: not the subject\n"
+    assert cleanup_git_message(ws_raw, cleanup_mode="whitespace") == (
+        "# heading\n\nfeat: not the subject"
+    )
+    ws_check = validate_commit_message(ws_raw, _DEFAULT_CFG, cleanup_mode="whitespace")
+    assert not ws_check.ok
+    assert ws_check.subject == "# heading"
+
+    # scissors mode cuts at >8 but preserves `#` lines above scissors.
+    sc_raw = (
+        "feat: keep markdown heading\n\n"
+        "# Section\n"
+        "# ------------------------ >8 ------------------------\n"
+        "diff --git a/a.py b/a.py\n"
+    )
+    assert cleanup_git_message(sc_raw, cleanup_mode="scissors") == (
+        "feat: keep markdown heading\n\n# Section"
+    )
+
+    # verbatim mode leaves raw text untouched.
+    verb_raw = "# raw\n\n\nline  \n"
+    assert cleanup_git_message(verb_raw, cleanup_mode="verbatim") == verb_raw
+
+    # commentChar=auto without scissors detects git's template comment prefix.
+    auto_raw = (
+        "feat: keep hash\n\n"
+        "# literal hash line\n"
+        "; Please enter the commit message for your changes. Lines starting\n"
+        "; with ';' will be ignored.\n"
+    )
+    assert cleanup_git_message(
+        auto_raw, comment_prefix="auto", cleanup_mode="strip"
+    ) == ("feat: keep hash\n\n# literal hash line")
+
+
 def _git(
     cwd: Path, *args: str, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -278,7 +328,7 @@ def _init_git_repo(repo: Path) -> None:
     sync_hooks(repo, HypragentConfig(), activate=True)
 
 
-def test_real_git_hooks_handle_verbose_custom_comment_merge_revert_and_fixup(
+def test_real_git_hooks_handle_verbose_custom_comment_and_merge(
     tmp_path: Path,
 ) -> None:
     repo = tmp_path / "real-repo"
@@ -320,20 +370,28 @@ def test_real_git_hooks_handle_verbose_custom_comment_merge_revert_and_fixup(
     )
     assert merge_res.returncode == 0, merge_res.stderr
 
-    # 4. Feature branch with `git revert --no-edit` rewrites to spec FAQ format,
-    #    and reverting a revert produces `revert: reapply ...` (not `revert: revert:`).
+
+def test_real_git_hooks_handle_reverts_full_sha_and_fixup(tmp_path: Path) -> None:
+    repo = tmp_path / "revert-repo"
+    _init_git_repo(repo)
+    (repo / "base.txt").write_text("base\n", encoding="utf-8")
+    assert _git(repo, "add", "base.txt").returncode == 0
+    assert _git(repo, "commit", "-m", "chore: base").returncode == 0
+
+    # 1. Default `git revert --no-edit` rewrites to spec FAQ format with full SHA.
     assert _git(repo, "checkout", "-b", "revert-branch").returncode == 0
     (repo / "d.txt").write_text("to revert\n", encoding="utf-8")
     assert _git(repo, "add", "d.txt").returncode == 0
     assert _git(repo, "commit", "-m", "feat: add d").returncode == 0
     reverted_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert len(reverted_sha) == 40
     revert_res = _git(repo, "revert", "--no-edit", "HEAD")
     assert revert_res.returncode == 0, revert_res.stderr
     revert_msg = _git(repo, "show", "-s", "--format=%B", "HEAD").stdout
     assert revert_msg.startswith("revert: feat: add d\n\n")
     assert f"Refs: {reverted_sha}" in revert_msg
 
-    # Double-revert rewrites cleanly to `revert: reapply ...`.
+    # 2. Double-revert rewrites cleanly to `revert: reapply ...`.
     first_revert_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
     reapply_res = _git(repo, "revert", "--no-edit", "HEAD")
     assert reapply_res.returncode == 0, reapply_res.stderr
@@ -342,17 +400,18 @@ def test_real_git_hooks_handle_verbose_custom_comment_merge_revert_and_fixup(
     assert "revert: revert:" not in reapply_msg
     assert f"Refs: {first_revert_sha}" in reapply_msg
 
-    # `revert.reference = true` format also rewrites cleanly without placeholder title.
+    # 3. `revert.reference = true` expands abbreviated hash to full 40-char SHA.
+    second_revert_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
     assert _git(repo, "config", "revert.reference", "true").returncode == 0
     ref_revert = _git(repo, "revert", "--no-edit", "HEAD")
     assert ref_revert.returncode == 0, ref_revert.stderr
     ref_msg = _git(repo, "show", "-s", "--format=%B", "HEAD").stdout
     assert ref_msg.startswith("revert: feat: add d\n\n")
     assert "SAY WHY WE ARE REVERTING" not in ref_msg
-    assert "Refs: " in ref_msg
+    assert f"Refs: {second_revert_sha}" in ref_msg
     assert check_git_range(repo, _DEFAULT_CFG, base="main").ok
 
-    # 5. `git commit --fixup` passes hook locally, fails range check before squashing.
+    # 4. `git commit --fixup` passes hook locally, fails range check before squashing.
     (repo / "e.txt").write_text("fixup\n", encoding="utf-8")
     assert _git(repo, "add", "e.txt").returncode == 0
     fixup_res = _git(repo, "commit", "--fixup", "HEAD")

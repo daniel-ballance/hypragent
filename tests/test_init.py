@@ -208,6 +208,7 @@ def test_greenfield_cli_init_composes_with_uv_and_is_idempotent(tmp_path: Path) 
         check=True,
     )
     assert hooks_cfg.stdout.strip() == ".githooks"
+    assert any("core.hooksPath=.githooks" in note for note in result.notes)
     assert (target / "README.md").is_file()
     assert (target / ".github" / "workflows" / "ci.yml").is_file()
     assert (target / "src" / "cool_cli" / "__init__.py").is_file()
@@ -272,3 +273,56 @@ def test_brownfield_init_handles_non_contiguous_tool_tables(tmp_path: Path) -> N
     assert parsed["tool"]["ty"]["rules"]["all"] == "error"
     assert parsed["tool"]["hypragent"]["stacks"] == ["python"]
     assert check_vscode(tmp_path, load_config(tmp_path)) == []
+
+
+def test_init_skips_shared_hooks_path_when_multiple_worktrees_exist(
+    tmp_path: Path,
+) -> None:
+    main_repo = tmp_path / "main-wt"
+    sibling_wt = tmp_path / "feature-wt"
+    main_repo.mkdir()
+    assert subprocess.run(
+        ["git", "init", "-b", "main"], cwd=main_repo, check=True, capture_output=True
+    )
+    assert subprocess.run(
+        ["git", "config", "user.name", "Test"],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+    assert subprocess.run(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+    (main_repo / "pyproject.toml").write_text(
+        '[project]\nname = "wt-app"\nversion = "0.1.0"\nrequires-python = ">=3.12"\n',
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=main_repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "chore: initial"],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "worktree", "add", "-b", "adopt", str(sibling_wt)],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+
+    result = init_project(InitOptions(target_dir=sibling_wt, verify=False))
+    assert any("git worktrees" in note for note in result.notes)
+    # Shared core.hooksPath must NOT have been silently set!
+    cfg = subprocess.run(
+        ["git", "config", "--local", "--get", "core.hooksPath"],
+        cwd=sibling_wt,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert cfg.returncode != 0
+    assert (sibling_wt / ".githooks" / "commit-msg").is_file()

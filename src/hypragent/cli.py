@@ -168,6 +168,9 @@ def init(
         table.add_row(action.path, action.kind)
     console.print(table)
 
+    for note in result.notes:
+        console.print(f"[yellow]Note:[/yellow] {escape(note)}")
+
     if result.verified:
         console.print(f"[green]Verified:[/green] {' -> '.join(result.verify_steps)}")
     elif dry_run:
@@ -265,7 +268,7 @@ def hooks_sync(
     root = path.resolve()
     try:
         config = load_config(root)
-        plans = sync_hooks(root, config, dry_run=dry_run, activate=activate)
+        sync_result = sync_hooks(root, config, dry_run=dry_run, activate=activate)
     except (RuntimeError, ValueError, OSError) as exc:
         err_console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=2) from exc
@@ -276,19 +279,22 @@ def hooks_sync(
             "dry_run": dry_run,
             "files": [
                 {"path": p.path, "status": p.status, "drift": p.drift_reasons}
-                for p in plans
+                for p in sync_result.plans
             ],
+            "activation": sync_result.activation.model_dump(),
         }
         typer.echo(format_json(payload).rstrip("\n"))
         return
 
-    for plan in plans:
+    for plan in sync_result.plans:
         label = (
             f"would_{plan.status}"
             if dry_run and plan.status != "unchanged"
             else plan.status
         )
         console.print(f"[cyan]{plan.path}[/cyan]: {label}")
+    if sync_result.activation.message is not None:
+        console.print(f"[yellow]Git:[/yellow] {escape(sync_result.activation.message)}")
 
 
 @hooks_app.command("check")
@@ -319,6 +325,72 @@ def hooks_check(
 
     if issues:
         raise typer.Exit(code=1)
+
+
+def _print_single_commit_result(
+    result: object,
+    *,
+    hook: bool,
+    as_json: bool,
+) -> None:
+    from hypragent.commits import CommitCheckResult
+
+    assert isinstance(result, CommitCheckResult)
+    if as_json:
+        typer.echo(result.model_dump_json(indent=2))
+    elif result.ok:
+        if not hook:
+            console.print(f"[green]OK[/green] {escape(result.subject)}")
+    else:
+        subject_label = result.subject or "<empty message>"
+        err_console.print(f"[red]INVALID[/red] {escape(subject_label)}")
+        for violation in result.violations:
+            rule_tag = escape(f"[{violation.rule}]")
+            err_console.print(f"  {rule_tag} {escape(violation.message)}")
+    if not result.ok:
+        raise typer.Exit(code=1)
+
+
+def _print_range_commit_result(range_result: object, *, as_json: bool) -> None:
+    from hypragent.git_commits import RangeCheckResult
+
+    assert isinstance(range_result, RangeCheckResult)
+    if as_json:
+        typer.echo(range_result.model_dump_json(indent=2))
+    elif range_result.ok:
+        console.print(
+            f"[green]OK[/green] {range_result.checked} commit(s) checked in "
+            f"{range_result.rev_range}."
+        )
+    else:
+        for item in range_result.commits:
+            if item.result.ok:
+                continue
+            err_console.print(
+                f"[red]INVALID[/red] {item.sha[:10]} {escape(item.result.subject)}"
+            )
+            for violation in item.result.violations:
+                rule_tag = escape(f"[{violation.rule}]")
+                err_console.print(f"  {rule_tag} {escape(violation.message)}")
+    if not range_result.ok:
+        raise typer.Exit(code=1)
+
+
+def _resolve_check_cleanup_mode(
+    root: Path,
+    *,
+    hook: bool,
+    strip_comments: bool | None,
+) -> str:
+    from hypragent.git_commits import resolve_git_cleanup_mode
+
+    if strip_comments is True:
+        return "strip"
+    if strip_comments is False:
+        return "whitespace"
+    if hook:
+        return resolve_git_cleanup_mode(root)
+    return "whitespace"
 
 
 @commits_app.command("check")
@@ -369,12 +441,13 @@ def commits_check(
     ] = False,
 ) -> None:
     """Validate commit messages, PR titles, or git commit ranges."""
-    from hypragent.commits import validate_commit_message
+    from typing import cast
+
+    from hypragent.commits import CleanupMode, validate_commit_message
     from hypragent.git_commits import (
         check_git_range,
         is_git_merge_in_progress,
         resolve_git_comment_prefix,
-        should_strip_comments_for_hook,
     )
 
     root = path.resolve()
@@ -399,34 +472,21 @@ def commits_check(
                 if file is not None
                 else (message or "")
             )
-            comment_prefix = resolve_git_comment_prefix(root) if hook else "#"
-            do_strip = (
-                strip_comments
-                if strip_comments is not None
-                else (should_strip_comments_for_hook(root) if hook else False)
+            cleanup_mode = cast(
+                CleanupMode,
+                _resolve_check_cleanup_mode(
+                    root, hook=hook, strip_comments=strip_comments
+                ),
             )
-            is_merge = is_git_merge_in_progress(root) if hook else False
             result = validate_commit_message(
                 raw,
                 config.commits,
                 is_hook=hook,
-                is_merge=is_merge,
-                comment_prefix=comment_prefix,
-                strip_comments=do_strip,
+                is_merge=is_git_merge_in_progress(root) if hook else False,
+                comment_prefix=resolve_git_comment_prefix(root) if hook else "#",
+                cleanup_mode=cleanup_mode,
             )
-            if as_json:
-                typer.echo(result.model_dump_json(indent=2))
-            elif result.ok:
-                if not hook:
-                    console.print(f"[green]OK[/green] {escape(result.subject)}")
-            else:
-                subject_label = result.subject or "<empty message>"
-                err_console.print(f"[red]INVALID[/red] {escape(subject_label)}")
-                for violation in result.violations:
-                    rule_tag = escape(f"[{violation.rule}]")
-                    err_console.print(f"  {rule_tag} {escape(violation.message)}")
-            if not result.ok:
-                raise typer.Exit(code=1)
+            _print_single_commit_result(result, hook=hook, as_json=as_json)
             return
 
         range_result = check_git_range(
@@ -436,26 +496,7 @@ def commits_check(
         err_console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=2) from exc
 
-    if as_json:
-        typer.echo(range_result.model_dump_json(indent=2))
-    elif range_result.ok:
-        console.print(
-            f"[green]OK[/green] {range_result.checked} commit(s) checked in "
-            f"{range_result.rev_range}."
-        )
-    else:
-        for item in range_result.commits:
-            if item.result.ok:
-                continue
-            err_console.print(
-                f"[red]INVALID[/red] {item.sha[:10]} {escape(item.result.subject)}"
-            )
-            for violation in item.result.violations:
-                rule_tag = escape(f"[{violation.rule}]")
-                err_console.print(f"  {rule_tag} {escape(violation.message)}")
-
-    if not range_result.ok:
-        raise typer.Exit(code=1)
+    _print_range_commit_result(range_result, as_json=as_json)
 
 
 @commits_app.command("prepare")

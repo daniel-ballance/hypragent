@@ -8,6 +8,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from hypragent.commits import (
+    CleanupMode,
     CommitCheckResult,
     extract_revert_parts,
     rewrite_revert_message,
@@ -57,10 +58,16 @@ def resolve_git_comment_prefix(repo_root: Path) -> str:
     return "#"
 
 
-def should_strip_comments_for_hook(repo_root: Path) -> bool:
-    """Respect `commit.cleanup = verbatim` when running as a git hook."""
+def resolve_git_cleanup_mode(repo_root: Path) -> CleanupMode:
+    """Resolve git's active `commit.cleanup` mode for hook message cleaning."""
     cleanup = _git_stdout(repo_root, "config", "--get", "commit.cleanup")
-    return cleanup != "verbatim"
+    if cleanup == "verbatim":
+        return "verbatim"
+    if cleanup == "whitespace":
+        return "whitespace"
+    if cleanup == "scissors":
+        return "scissors"
+    return "strip"
 
 
 def is_git_merge_in_progress(repo_root: Path) -> bool:
@@ -83,12 +90,16 @@ def prepare_commit_msg_file(
     if parts is None:
         return False
     _, sha, _ = parts
-    if (
-        _git_stdout(repo_root, "rev-parse", "--verify", "-q", f"{sha}^{{commit}}")
-        is None
-    ):
+    full_sha = _git_stdout(
+        repo_root, "rev-parse", "--verify", "-q", f"{sha}^{{commit}}"
+    )
+    if full_sha is None:
         return False
-    rewritten = rewrite_revert_message(raw, max_header_length=config.max_header_length)
+    rewritten = rewrite_revert_message(
+        raw,
+        max_header_length=config.max_header_length,
+        resolved_sha=full_sha,
+    )
     if rewritten is None:
         return False
     atomic_write_text(msg_file, rewritten)

@@ -29,8 +29,9 @@ Agents optimize for correctness on a single small input, not operational speed:
 
 ### Repeatable regression budgets
 
+- **Deterministic import/startup budgets first:** Assert which heavy modules are *absent* from `sys.modules` after importing leaf modules or running `--help`. Membership tests never flake on busy CI runners, unlike wall-clock timing thresholds alone.
 - **Offline, deterministic benchmarks:** Critical non-network paths (cold startup, import hygiene, serialization/persistence scaling, streaming/rendering throughput, bundle size) have repeatable offline checks that can be compared before and after a change.
-- **Noise-resistant gating:** Regression thresholds require *both* a meaningful relative slowdown and a meaningful absolute delta so normal machine jitter doesn't trigger false alarms, while hard invariants (forbidden eager imports, bundle size ceilings) fail unconditionally.
+- **Noise-resistant gating:** Timing thresholds require *both* a meaningful relative slowdown and a meaningful absolute delta so normal machine jitter doesn't trigger false alarms, while hard invariants (forbidden eager imports, bundle size ceilings) fail unconditionally.
 
 ## Anti-Patterns to Reject
 

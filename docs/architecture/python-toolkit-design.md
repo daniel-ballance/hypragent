@@ -14,19 +14,19 @@ Every standard splits cleanly across three layers so mechanical checks never rel
 
 Each subcommand maps cleanly to one practice and plugs into the 5-stage [Delivery Loop](../practices/delivery-loop.md):
 
-| Command | Stage | Responsibility |
-| --- | --- | --- |
-| `hypragent deps` | Stage 0 | Read-only PyPI latest-GA check, OSV vulnerability scan, `uv lock --upgrade --dry-run` downgrade/warning detector, and automatic join against active `SHIM(...)` tags. |
-| `hypragent shims` | Stage 0 / 1 | Live index of `SHIM(<pkg>):` tags; validates `Remove when:` notes, `_shims/` quarantine, and tagged escape hatches (`object.__setattr__` / monkeypatches). |
-| `hypragent hygiene` | Stage 1 | Downward-only ratchets (`file_loc`, `function_loc`, `nesting`, `private_imports` with `--update-ratchet` and `--previous-ratchet`), package boundary guards, banned-library checks, centralized env-config checks, PEP 810 `lazy import` leaf guards, and dead-code check orchestration. |
-| `hypragent tests` | Stage 1 | Antimicrobial test-signal audit: bans source-scraping and cross-test imports, flags sleep-polling and determinism smells, checks test-duration budgets, and runs scoped mutation checks on changed files. |
-| `hypragent vscode` | Stage 1 | `sync` generates/updates `.vscode/{settings,extensions}.json`; `check` fails CI/gates if editor settings drifted from project config. |
-| `hypragent commits` | Stage 1 | Canonical Conventional Commits 1.0.0 + `[tool.hypragent.commits]` validator (`check --file/--message/--range`, `prepare` for `git revert` rewrites). |
-| `hypragent hooks` | Stage 1 | `sync` writes thin `.githooks/{commit-msg,prepare-commit-msg}` wrappers and sets `core.hooksPath`; `check` detects hook drift. |
-| `hypragent verify` | Stage 2 | Source-revision sync-drift checker (generalized from `Synced to commit <sha>` skill headers), pinned deterministic TLA+/TLC runner (extensible to `Quint`/`everystate` and `Bend`/`Lean`), and property-suite runner. |
-| `hypragent perf` | Stage 4 | Offline `python -X importtime` forbidden-eager-import gate, CLI cold-start timings, scaling linearity checks, and dual-threshold (`>threshold_pct` AND `>min_delta_ms`) JSON baseline diffing. |
-| `hypragent gate` | Stages 0–4 | Ordered runner chaining the 5-stage pipeline (`--stage`, `--strict`, `--json`) locally and in CI. |
-| `hypragent init` | Bootstrap | Composes on `uv init` (greenfield) or adopts an existing repo (brownfield) with consolidated `pyproject.toml`, `.vscode/` parity, lean `AGENTS.md`, and optional CI/verification. |
+| Command | Stage | Status | Responsibility |
+| --- | --- | --- | --- |
+| `hypragent init` | Bootstrap | **Implemented** | Composes on `uv init` (greenfield) or adopts an existing repo (brownfield) with consolidated `pyproject.toml`, `.vscode/` parity, managed hooks, `Makefile`, lean `AGENTS.md`, and optional CI/verification. |
+| `hypragent vscode` | Stage 1 | **Implemented** | `sync` generates/updates `.vscode/{settings,extensions}.json`; `check` fails CI/gates if editor settings drifted from `pyproject.toml`. |
+| `hypragent commits` | Stage 1 | **Implemented** | Canonical Conventional Commits 1.0.0 + `[tool.hypragent.commits]` validator (`check --file/--message/--range`, `prepare` for `git revert` rewrites). |
+| `hypragent hooks` | Stage 1 | **Implemented** | `sync` writes thin `.githooks/{commit-msg,prepare-commit-msg}` wrappers and sets `core.hooksPath` safely; `check` detects hook drift. |
+| `hypragent deps` | Stage 0 | *Planned* | Read-only PyPI latest-GA check, OSV vulnerability scan, `uv lock --upgrade --dry-run` downgrade/warning detector, and automatic join against active `SHIM(...)` tags. |
+| `hypragent shims` | Stage 0 / 1 | *Planned* | Live index of `SHIM(<pkg>):` tags; validates `Remove when:` notes, `_shims/` quarantine, and tagged escape hatches (`object.__setattr__` / monkeypatches). |
+| `hypragent hygiene` | Stage 1 | *Planned* | Downward-only ratchets (`file_loc`, `function_loc`, `nesting`, `private_imports` with `--update-ratchet` and `--previous-ratchet`), package boundary guards, banned-library checks, centralized env-config checks, PEP 810 `lazy import` leaf guards, and dead-code check orchestration. |
+| `hypragent tests` | Stage 1 | *Planned* | Antimicrobial test-signal audit: bans source-scraping and cross-test imports, flags sleep-polling and determinism smells, checks test-duration budgets, and runs scoped mutation checks on changed files. |
+| `hypragent verify` | Stage 2 | *Planned* | Source-revision sync-drift checker (generalized from `Synced to commit <sha>` skill headers), pinned deterministic TLA+/TLC runner (extensible to `Quint`/`everystate` and `Bend`/`Lean`), and property-suite runner. |
+| `hypragent perf` | Stage 4 | *Planned* | Deterministic `sys.modules` startup checks, `python -X importtime` forbidden-eager-import gate, CLI cold-start timings, scaling linearity checks, and dual-threshold (`>threshold_pct` AND `>min_delta_ms`) JSON baseline diffing. |
+| `hypragent gate` | Stages 0–4 | *Planned* | Ordered runner chaining the 5-stage pipeline (`--stage`, `--strict`, `--json`) locally and in CI. |
 
 ## `hypragent init` & `sync` Lifecycle
 
@@ -130,7 +130,7 @@ Key design rule: `hypragent vscode sync` owns a clean, predictable set of worksp
 1. **Vertical Slice 1 — Bootstrap & Editor Parity (`init` + `vscode`):**
    Build the `uv` Python package, declarative `[tool.hypragent]` Pydantic config loader, `hypragent vscode sync/check` parity engine, and `hypragent init` (greenfield `uv init` composition + brownfield `tomlkit` merge + `--profile lib|cli|api` + `--dry-run` + `--verify`). Dogfood immediately on `hypragent` itself and smoke-test a real generated project.
 2. **Vertical Slice 2 — Hygiene, Shims & Deps (`hygiene` + `shims` + `deps`):**
-   Build the downward ratchet engine, AST hygiene checks, shim index + PyPI/OSV/`uv lock --upgrade --dry-run` join. **Litmus test:** run read-only against `/home/danballance/Code/ara` to verify it handles a real multi-package workspace without special-case hacks.
+   Build the downward ratchet engine, AST hygiene checks, shim index + PyPI/OSV/`uv lock --upgrade --dry-run` join. **Litmus test:** run read-only against a real multi-package Python workspace to verify it handles non-trivial boundaries without special-case hacks.
 3. **Vertical Slice 3 — Test Signal, Dead Code, Verification & Full Gate (`tests` + `perf` + `verify` + `skills/` + `gate`):**
    Add antimicrobial test checks (anti-flake, duration budgets, scoped mutation hooks), dead-code integration, `-X importtime` + baseline benchmark runner, revision-backed verification sync checking, portable `skills/`, and the 5-stage `gate`.
 4. **Vertical Slice 4 — Web & Rust Multi-Stack Parity:**

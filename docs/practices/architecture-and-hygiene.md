@@ -33,7 +33,7 @@ Monoliths rarely appear overnight; they accumulate one "small" edit at a time. W
 Real repositories inherit legacy debt. The right response is neither ignoring the standard nor stopping all work for a giant rewrite:
 
 - New code must meet the strict ceilings from day one.
-- Existing violations are recorded in an explicit baseline whose ceilings may **only move downward**.
+- Existing violations—size caps, private imports, or per-file type-checker overrides (e.g., `[[tool.ty.overrides]]`)—are recorded in an explicit baseline whose ceilings may **only move downward**.
 - Whenever a refactor shrinks an exception, the ratchet tightens behind it so debt can never creep back.
 
 ### Dead code identification & "add by subtracting"

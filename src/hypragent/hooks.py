@@ -13,6 +13,14 @@ from hypragent.config import HypragentConfig
 from hypragent.fs import atomic_write_text
 
 HookPlanStatus = Literal["create", "update", "unchanged"]
+HookActivationStatus = Literal[
+    "activated",
+    "already_active",
+    "skipped_multi_worktree",
+    "skipped_custom",
+    "no_git",
+    "skipped_disabled",
+]
 
 
 class HookPlan(BaseModel):
@@ -22,6 +30,20 @@ class HookPlan(BaseModel):
     status: HookPlanStatus
     content: str
     drift_reasons: list[str]
+
+
+class HookActivationResult(BaseModel):
+    """Outcome of configuring `git config --local core.hooksPath`."""
+
+    status: HookActivationStatus
+    message: str | None = None
+
+
+class HookSyncResult(BaseModel):
+    """Combined hook file plan and git `core.hooksPath` activation outcome."""
+
+    plans: list[HookPlan]
+    activation: HookActivationResult
 
 
 def _render_wrapper(subcommand_args: str) -> str:
@@ -84,10 +106,33 @@ def plan_hooks_sync(project_root: Path, config: HypragentConfig) -> list[HookPla
     return plans
 
 
-def activate_git_hooks(project_root: Path) -> bool:
-    """Configure `core.hooksPath = .githooks` locally when `.git` exists."""
+def list_git_worktrees(project_root: Path) -> list[Path]:
+    """Return all worktree roots registered for this git repository."""
+    proc = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=project_root,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return []
+    return [
+        Path(line[len("worktree ") :].strip())
+        for line in proc.stdout.splitlines()
+        if line.startswith("worktree ")
+    ]
+
+
+def activate_git_hooks(
+    project_root: Path,
+    *,
+    skip_if_multi_worktree: bool = False,
+) -> HookActivationResult:
+    """Configure `core.hooksPath = .githooks` locally with worktree safety."""
     if not (project_root / ".git").exists():
-        return False
+        return HookActivationResult(status="no_git")
+
     current = subprocess.run(
         ["git", "config", "--local", "--get", "core.hooksPath"],
         cwd=project_root,
@@ -95,10 +140,27 @@ def activate_git_hooks(project_root: Path) -> bool:
         capture_output=True,
         check=False,
     )
-    if current.returncode == 0 and current.stdout.strip() == ".githooks":
-        return False
-    if current.returncode == 0 and current.stdout.strip():
-        return False
+    existing = current.stdout.strip() if current.returncode == 0 else ""
+    if existing == ".githooks":
+        return HookActivationResult(status="already_active")
+    if existing:
+        return HookActivationResult(
+            status="skipped_custom",
+            message=f"Kept existing git core.hooksPath={existing!r}.",
+        )
+
+    worktrees = list_git_worktrees(project_root)
+    if skip_if_multi_worktree and len(worktrees) > 1:
+        return HookActivationResult(
+            status="skipped_multi_worktree",
+            message=(
+                "Skipped setting shared git core.hooksPath=.githooks because "
+                f"{len(worktrees)} git worktrees share this repo config. "
+                "Run `hypragent hooks sync` once all worktrees have `.githooks/` "
+                "(or enable `extensions.worktreeConfig`)."
+            ),
+        )
+
     proc = subprocess.run(
         ["git", "config", "--local", "core.hooksPath", ".githooks"],
         cwd=project_root,
@@ -108,7 +170,25 @@ def activate_git_hooks(project_root: Path) -> bool:
     )
     if proc.returncode != 0:
         raise RuntimeError(f"Failed to set core.hooksPath: {proc.stderr.strip()}")
-    return True
+
+    missing_siblings = [
+        wt
+        for wt in worktrees
+        if wt.resolve() != project_root.resolve() and not (wt / ".githooks").is_dir()
+    ]
+    if missing_siblings:
+        return HookActivationResult(
+            status="activated",
+            message=(
+                "Set shared git config core.hooksPath=.githooks "
+                f"(warning: {len(missing_siblings)} sibling worktree(s) lack "
+                "`.githooks/` and will run no hooks until synced)."
+            ),
+        )
+    return HookActivationResult(
+        status="activated",
+        message="Set git config core.hooksPath=.githooks.",
+    )
 
 
 def sync_hooks(
@@ -117,7 +197,8 @@ def sync_hooks(
     *,
     dry_run: bool = False,
     activate: bool = True,
-) -> list[HookPlan]:
+    skip_if_multi_worktree: bool = False,
+) -> HookSyncResult:
     """Write managed `.githooks/` thin wrappers unless `dry_run` is True."""
     plans = plan_hooks_sync(project_root, config)
     if not dry_run:
@@ -128,15 +209,22 @@ def sync_hooks(
                     plan.content,
                     executable=True,
                 )
-        if activate:
-            activate_git_hooks(project_root)
-    return plans
+    if dry_run or not activate:
+        return HookSyncResult(
+            plans=plans,
+            activation=HookActivationResult(status="skipped_disabled"),
+        )
+    activation = activate_git_hooks(
+        project_root,
+        skip_if_multi_worktree=skip_if_multi_worktree,
+    )
+    return HookSyncResult(plans=plans, activation=activation)
 
 
 def check_hooks(project_root: Path, config: HypragentConfig) -> list[str]:
     """Return human-readable drift messages for managed `.githooks/` files."""
-    issues: list[str] = []
-    for plan in plan_hooks_sync(project_root, config):
-        for reason in plan.drift_reasons:
-            issues.append(f"{plan.path}: {reason}")
-    return issues
+    return [
+        f"{plan.path}: {reason}"
+        for plan in plan_hooks_sync(project_root, config)
+        for reason in plan.drift_reasons
+    ]

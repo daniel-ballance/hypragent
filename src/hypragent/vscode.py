@@ -272,8 +272,8 @@ def sync_vscode(
 
 def check_vscode(project_root: Path, config: HypragentConfig) -> list[str]:
     """Return drift messages for `.vscode/` files (empty list means in sync)."""
-    issues: list[str] = []
-    for plan in plan_vscode_sync(project_root, config):
-        for reason in plan.drift_reasons:
-            issues.append(f"{plan.path}: {reason}")
-    return issues
+    return [
+        f"{plan.path}: {reason}"
+        for plan in plan_vscode_sync(project_root, config)
+        for reason in plan.drift_reasons
+    ]

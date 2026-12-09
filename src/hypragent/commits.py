@@ -17,10 +17,14 @@ _HEADER_RE = re.compile(
 )
 _AUTOSQUASH_RE = re.compile(r"^(?:fixup|squash|amend)! .+")
 _SCISSORS_AUTO_RE = re.compile(r"^([^\s]+) -+ >8 -+\s*$")
+_TEMPLATE_AUTO_RE = re.compile(
+    r"^([#;@!$%^&|:]) Please enter the commit message for your changes\."
+)
 _BREAKING_LIKE_RE = re.compile(
     r"^(?P<token>[Bb][Rr][Ee][Aa][Kk][Ii][Nn][Gg][- ][Cc][Hh][Aa][Nn][Gg][Ee])"
     r"(?P<sep>\s*:\s*|\s+#)(?P<rest>.*)$"
 )
+_BARE_BREAKING_RE = re.compile(r"^(?:BREAKING CHANGE|BREAKING-CHANGE)\s*$")
 _FOOTER_TOKEN_RE = re.compile(
     r"^(?P<token>[A-Za-z0-9][A-Za-z0-9-]*)(?P<sep>: | #)(?P<value>.*)$"
 )
@@ -41,6 +45,7 @@ _REVERT_REF_RE = re.compile(
 _URL_RE = re.compile(r"https?://\S+")
 
 ViolationKind = Literal["spec", "policy"]
+CleanupMode = Literal["strip", "scissors", "whitespace", "verbatim"]
 
 
 class CommitViolation(BaseModel):
@@ -60,32 +65,51 @@ class CommitCheckResult(BaseModel):
     violations: list[CommitViolation] = Field(default_factory=list)
 
 
+def _detect_auto_comment_prefix(lines: list[str]) -> str:
+    for pattern in (_SCISSORS_AUTO_RE, _TEMPLATE_AUTO_RE):
+        for line in lines:
+            match = pattern.match(line)
+            if match:
+                prefix = match.group(1)
+                if isinstance(prefix, str):
+                    return prefix
+    return "#"
+
+
 def cleanup_git_message(
     raw: str,
     *,
     comment_prefix: str = "#",
     strip_comments: bool = True,
+    cleanup_mode: CleanupMode | None = None,
 ) -> str:
-    """Clean a raw git commit message (scissors cut + comment stripping)."""
+    """Clean a raw git commit message respecting git's cleanup modes."""
+    mode: CleanupMode = (
+        cleanup_mode
+        if cleanup_mode is not None
+        else ("strip" if strip_comments else "whitespace")
+    )
+    if mode == "verbatim":
+        return raw.replace("\r\n", "\n")
+
     lines = [line.rstrip("\r") for line in raw.split("\n")]
+    effective_prefix = (
+        _detect_auto_comment_prefix(lines)
+        if comment_prefix == "auto"
+        else comment_prefix
+    )
 
-    effective_prefix = comment_prefix
-    if strip_comments and comment_prefix == "auto":
-        effective_prefix = "#"
-        for line in lines:
-            match = _SCISSORS_AUTO_RE.match(line)
-            if match:
-                effective_prefix = match.group(1)
-                break
-
-    if strip_comments:
+    if mode in {"strip", "scissors"}:
         scissors_re = re.compile(rf"^{re.escape(effective_prefix)} -+ >8 -+\s*$")
         cut_lines: list[str] = []
         for line in lines:
             if scissors_re.match(line):
                 break
             cut_lines.append(line)
-        lines = [line for line in cut_lines if not line.startswith(effective_prefix)]
+        lines = cut_lines
+
+    if mode == "strip":
+        lines = [line for line in lines if not line.startswith(effective_prefix)]
 
     lines = [line.rstrip(" \t") for line in lines]
 
@@ -162,6 +186,75 @@ def _is_footer_start(line: str) -> bool:
     )
 
 
+def _check_bare_breaking_lines(
+    body_lines: list[str],
+    config: CommitsConfig,
+    violations: list[CommitViolation],
+) -> None:
+    if not config.forbid_bare_breaking_change:
+        return
+    violations.extend(
+        CommitViolation(
+            rule="policy:bare-breaking-change",
+            kind="policy",
+            message=(
+                f"Bare uppercase `{line.strip()}` line is missing "
+                "`: <description>`; release tooling will not detect it "
+                "as a breaking change."
+            ),
+        )
+        for line in body_lines
+        if _BARE_BREAKING_RE.match(line)
+    )
+
+
+def _check_mid_body_breaking_lines(
+    earlier_paragraphs: list[list[str]],
+    config: CommitsConfig,
+    violations: list[CommitViolation],
+) -> None:
+    for paragraph in earlier_paragraphs:
+        for line in paragraph:
+            if not _BREAKING_LIKE_RE.match(line):
+                continue
+            bc_err = _validate_breaking_line(line)
+            if bc_err is not None:
+                violations.append(bc_err)
+            if config.forbid_mid_body_breaking_change:
+                violations.append(
+                    CommitViolation(
+                        rule="policy:mid-body-breaking-change",
+                        kind="policy",
+                        message=(
+                            "Place `BREAKING CHANGE:` in the final footer "
+                            "paragraph so changelog tools parse it reliably."
+                        ),
+                    )
+                )
+
+
+def _check_body_line_lengths(
+    body_lines: list[str],
+    limit: int | None,
+    violations: list[CommitViolation],
+) -> None:
+    if limit is None:
+        return
+    for line in body_lines:
+        if len(line) <= limit:
+            continue
+        if line.startswith(("    ", "\t")) or _URL_RE.search(line):
+            continue
+        violations.append(
+            CommitViolation(
+                rule="policy:line-length",
+                kind="policy",
+                message=f"Body/footer line exceeds {limit} chars ({len(line)} chars).",
+            )
+        )
+        return
+
+
 def _validate_body_and_footers(
     lines: list[str],
     config: CommitsConfig,
@@ -186,61 +279,30 @@ def _validate_body_and_footers(
     if not paragraphs:
         return
 
-    # Flag breaking-change footers sitting in earlier paragraphs (not final footers).
-    for paragraph in paragraphs[:-1]:
-        for line in paragraph:
-            if _BREAKING_LIKE_RE.match(line):
-                bc_err = _validate_breaking_line(line)
-                if bc_err is not None:
-                    violations.append(bc_err)
-                if config.forbid_mid_body_breaking_change:
-                    violations.append(
-                        CommitViolation(
-                            rule="policy:mid-body-breaking-change",
-                            kind="policy",
-                            message=(
-                                "Place `BREAKING CHANGE:` in the final footer "
-                                "paragraph so changelog tools parse it reliably."
-                            ),
-                        )
-                    )
+    _check_bare_breaking_lines(body_lines, config, violations)
+    _check_mid_body_breaking_lines(paragraphs[:-1], config, violations)
 
     last_para = paragraphs[-1]
     if _is_footer_start(last_para[0]):
         _validate_footer_paragraph(last_para, violations)
     else:
         for line in last_para[1:]:
-            if _BREAKING_LIKE_RE.match(line):
-                bc_err = _validate_breaking_line(line)
-                if bc_err is not None:
-                    violations.append(bc_err)
-                violations.append(
-                    CommitViolation(
-                        rule="spec:rule-8",
-                        kind="spec",
-                        message=(
-                            "Footers must be separated from the body by a blank line."
-                        ),
-                    )
-                )
-
-    if config.max_line_length is not None:
-        limit = config.max_line_length
-        for line in body_lines:
-            if len(line) <= limit:
+            if not _BREAKING_LIKE_RE.match(line):
                 continue
-            if line.startswith(("    ", "\t")) or _URL_RE.search(line):
-                continue
+            bc_err = _validate_breaking_line(line)
+            if bc_err is not None:
+                violations.append(bc_err)
             violations.append(
                 CommitViolation(
-                    rule="policy:line-length",
-                    kind="policy",
+                    rule="spec:rule-8",
+                    kind="spec",
                     message=(
-                        f"Body/footer line exceeds {limit} chars ({len(line)} chars)."
+                        "Footers must be separated from the body by a blank line."
                     ),
                 )
             )
-            break
+
+    _check_body_line_lengths(body_lines, config.max_line_length, violations)
 
 
 def _validate_footer_paragraph(
@@ -399,12 +461,14 @@ def validate_commit_message(
     is_merge: bool = False,
     comment_prefix: str = "#",
     strip_comments: bool = False,
+    cleanup_mode: CleanupMode | None = None,
 ) -> CommitCheckResult:
     """Validate one commit message against Conventional Commits 1.0.0 + policy."""
     cleaned = cleanup_git_message(
         raw_message,
         comment_prefix=comment_prefix,
         strip_comments=strip_comments,
+        cleanup_mode=cleanup_mode,
     )
     if not cleaned:
         return CommitCheckResult(
@@ -486,17 +550,19 @@ def rewrite_revert_message(
     raw_message: str,
     *,
     max_header_length: int | None = None,
+    resolved_sha: str | None = None,
 ) -> str | None:
     """Rewrite git's default or `revert.reference` message into spec FAQ format."""
     parts = extract_revert_parts(raw_message)
     if parts is None:
         return None
     raw_subject, sha, tail = parts
+    ref_sha = resolved_sha if resolved_sha is not None and resolved_sha != "" else sha
     desc = _format_revert_description(raw_subject)
     header = f"revert: {desc}"
     if max_header_length is not None and len(header) > max_header_length:
         header = header[:max_header_length].rstrip(" .")
-    base = f"{header}\n\nRefs: {sha}\n"
+    base = f"{header}\n\nRefs: {ref_sha}\n"
     if tail:
         return f"{base}\n{tail}"
     return base
