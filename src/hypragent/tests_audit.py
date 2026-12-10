@@ -1,0 +1,270 @@
+"""Stage 1 checks for sleep-based synchronization, source scraping and slow tests."""
+
+from __future__ import annotations
+
+import ast
+import io
+import os
+import re
+import subprocess
+import tokenize
+from collections.abc import Iterator
+from decimal import Decimal
+from pathlib import Path
+
+from hypragent.config import (
+    HypragentConfig,
+    TestsConfig,
+    discover_source_files,
+    resolve_project_root,
+)
+from hypragent.diagnostics import CheckReport, Diagnostic
+from hypragent.gate import clean_subprocess_env
+
+_SLEEP = {"time.sleep", "asyncio.sleep", "anyio.sleep"}
+_INSPECT = {"inspect.getsource", "inspect.getsourcelines"}
+_TS_TOKENS = re.compile(
+    r"""//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`"""
+    r"|(?<![\w$])(?:setTimeout|import\.meta\.glob|readFileSync)\s*\(|[()]|\braw\b"
+)
+_TS_SOURCE_PATH = re.compile(r"(?:^|[/\\])src[/\\]")
+_DURATION = re.compile(r"^[ \t]*(\d+(?:\.\d+)?)s[ \t]+call[ \t]+(.+)$", re.M)
+
+
+def _is_test(path: Path) -> bool:
+    return (
+        "tests" in path.parts[:-1]
+        or path.match("test_*.py")
+        or path.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"))
+    )
+
+
+def _calls_in_scope(
+    scope: ast.AST, inherited: dict[str, str]
+) -> Iterator[tuple[ast.Call, dict[str, str]]]:
+    aliases = inherited.copy()
+    inner: list[ast.AST] = []
+    calls: list[ast.Call] = []
+    pending = list(reversed(list(ast.iter_child_nodes(scope))))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            inner.append(node)
+            aliases[node.name] = node.name
+            continue
+        if isinstance(node, ast.arg):
+            aliases[node.arg] = ""
+        elif isinstance(node, ast.Import):
+            aliases.update({a.asname or a.name: a.name for a in node.names})
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.module is not None
+            and not node.level
+        ):
+            aliases.update(
+                {a.asname or a.name: f"{node.module}.{a.name}" for a in node.names}
+            )
+        elif isinstance(node, ast.Call):
+            calls.append(node)
+        pending.extend(reversed(list(ast.iter_child_nodes(node))))
+    for call in calls:
+        yield call, aliases
+    for child in inner:
+        yield from _calls_in_scope(child, aliases)
+
+
+def _name(node: ast.expr, aliases: dict[str, str]) -> str:
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        return f"{_name(node.value, aliases)}.{node.attr}"
+    return ""
+
+
+def _source_path(node: ast.expr, aliases: dict[str, str]) -> bool:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return "src" in node.value.replace("\\", "/").split("/")
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return _source_path(node.left, aliases) or _source_path(node.right, aliases)
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "joinpath":
+            return _source_path(node.func.value, aliases) or any(
+                _source_path(arg, aliases) for arg in node.args
+            )
+        if _name(node.func, aliases) in {"Path", "pathlib.Path", "os.path.join"}:
+            return any(_source_path(arg, aliases) for arg in node.args)
+    return False
+
+
+def _scrapes_source(call: ast.Call, name: str, aliases: dict[str, str]) -> bool:
+    if name in _INSPECT:
+        return True
+    if name.rsplit(".", 1)[-1] not in {"open", "read_text", "read_bytes"}:
+        return False
+    if isinstance(call.func, ast.Attribute) and _source_path(call.func.value, aliases):
+        return True
+    paths = [*call.args[:1], *(kw.value for kw in call.keywords if kw.arg == "file")]
+    return any(_source_path(arg, aliases) for arg in paths)
+
+
+def _finding(rule: str, path: str, line: int) -> Diagnostic:
+    message = (
+        "Use an event or condition, or document the delay with an ALLOW_SLEEP: comment."
+        if rule == "tests:sleep-sync"
+        else "Exercise public behavior instead of inspecting implementation source."
+    )
+    return Diagnostic(rule=rule, path=path, line=line, message=message)
+
+
+def _python_checks(path: str, source: str, config: TestsConfig) -> list[Diagnostic]:
+    try:
+        tree = ast.parse(source, filename=path)
+    except SyntaxError as exc:
+        return [
+            Diagnostic(rule="tests:syntax", path=path, line=exc.lineno, message=exc.msg)
+        ]
+    escapes = {
+        token.start[0]
+        for token in tokenize.generate_tokens(io.StringIO(source).readline)
+        if token.type == tokenize.COMMENT and token.string.startswith("# ALLOW_SLEEP:")
+    }
+    diagnostics: list[Diagnostic] = []
+    for node, aliases in _calls_in_scope(tree, {}):
+        name = _name(node.func, aliases)
+        if (
+            config.forbid_sleep
+            and name in _SLEEP
+            and node.lineno not in escapes
+            and node.lineno - 1 not in escapes
+        ):
+            diagnostics.append(_finding("tests:sleep-sync", path, node.lineno))
+        if config.forbid_source_scraping and _scrapes_source(node, name, aliases):
+            diagnostics.append(_finding("tests:source-scraping", path, node.lineno))
+    return diagnostics
+
+
+def _ts_checks(path: str, source: str, config: TestsConfig) -> list[Diagnostic]:
+    escapes: set[int] = set()
+    sleeps: set[int] = set()
+    scrapes: set[int] = set()
+    # Inherit the enclosing read/glob when its path uses nested calls.
+    contexts = [("", 0)]
+    line = 1
+    offset = 0
+    for token in _TS_TOKENS.finditer(source):
+        value = token.group()
+        line += source.count("\n", offset, token.start())
+        offset = token.start()
+        enclosing, start_line = contexts[-1]
+        if value.startswith("/"):
+            if value.startswith("// ALLOW_SLEEP:"):
+                escapes.add(line)
+            continue
+        if value.endswith("("):
+            name = value[:-1].rstrip()
+            if name == "setTimeout":
+                sleeps.add(line)
+            contexts.append(
+                (name, line)
+                if name in {"readFileSync", "import.meta.glob"}
+                else contexts[-1]
+            )
+            continue
+        if value == ")":
+            if len(contexts) > 1:
+                contexts.pop()
+            continue
+        if enclosing == "import.meta.glob" and re.search(r"\braw\b", value):
+            scrapes.add(start_line)
+        elif "?raw" in value:
+            scrapes.add(line)
+        elif enclosing == "readFileSync" and _TS_SOURCE_PATH.search(value[1:-1]):
+            scrapes.add(start_line)
+
+    diagnostics = [
+        _finding("tests:sleep-sync", path, n)
+        for n in sorted(sleeps)
+        if config.forbid_sleep and n not in escapes and n - 1 not in escapes
+    ]
+    if config.forbid_source_scraping:
+        diagnostics.extend(
+            _finding("tests:source-scraping", path, n) for n in sorted(scrapes)
+        )
+    return diagnostics
+
+
+def parse_pytest_durations(output: str) -> list[tuple[str, float]]:
+    """Return (test node ID, call duration in milliseconds) from pytest output."""
+    return [
+        (m[2].strip(), float(Decimal(m[1]) * 1000)) for m in _DURATION.finditer(output)
+    ]
+
+
+def _check_durations(root: Path, limit_ms: int) -> list[Diagnostic]:
+    local = root / ".venv" / "bin" / "pytest"
+    argv = (
+        [str(local)]
+        if local.is_file() and os.access(local, os.X_OK)
+        else ["uv", "run", "pytest"]
+    )
+    try:
+        run = subprocess.run(
+            [*argv, "--durations=0", "-q", "--durations-min=0"],
+            cwd=root,
+            env=clean_subprocess_env(),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:
+        return [Diagnostic(rule="tests:duration-command", message=str(exc))]
+    diagnostics = [
+        Diagnostic(
+            rule="tests:slow-test",
+            path=node_id.partition("::")[0],
+            message=f"{node_id} took {ms:g} ms (limit {limit_ms} ms).",
+        )
+        for node_id, ms in parse_pytest_durations(run.stdout)
+        if ms > limit_ms
+    ]
+    if run.returncode:
+        diagnostics.append(
+            Diagnostic(
+                rule="tests:duration-command",
+                message=f"pytest exited with code {run.returncode}.",
+                hint=(run.stderr or run.stdout).strip(),
+            )
+        )
+    return diagnostics
+
+
+def check_tests(
+    project_root: Path, config: HypragentConfig, *, check_durations: bool = False
+) -> CheckReport:
+    """Audit discovered tests, optionally measuring Python test call durations."""
+    root = resolve_project_root(project_root)
+    files = [
+        path
+        for path in discover_source_files(root, config, include_tests=True)
+        if path.suffix in {".py", ".ts", ".tsx"} and _is_test(path.relative_to(root))
+    ]
+    diagnostics: list[Diagnostic] = []
+    for path in files:
+        check = _python_checks if path.suffix == ".py" else _ts_checks
+        diagnostics.extend(
+            check(
+                path.relative_to(root).as_posix(),
+                path.read_text(encoding="utf-8"),
+                config.tests,
+            )
+        )
+    limit = config.tests.max_test_duration_ms
+    if check_durations and limit is not None and "python" in config.stacks:
+        diagnostics.extend(_check_durations(root, limit))
+    return CheckReport(
+        check="tests",
+        stage=1,
+        ok=not diagnostics,
+        diagnostics=diagnostics,
+        summary=f"Audited {len(files)} test file(s).",
+    )
