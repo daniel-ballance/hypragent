@@ -204,7 +204,13 @@ class ForbidImportRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source: str = Field(alias="from")
+    exclude: list[str] = Field(default_factory=list)
     forbid: list[str]
+
+    @field_validator("exclude")
+    @classmethod
+    def _validate_exclude(cls, value: list[str]) -> list[str]:
+        return [validate_repo_relative_path(item, "exclude") for item in value]
 
     @field_validator("forbid")
     @classmethod

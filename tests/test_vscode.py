@@ -283,3 +283,33 @@ def test_vscode_sync_supports_standalone_package_json_and_web_dir(
     )
     assert full_settings["typescript.tsdk"] == "web/node_modules/typescript/lib"
     assert "[toml]" in full_settings
+
+
+def test_vscode_check_flags_hardcoded_machine_paths_and_allows_workspace_vars(
+    tmp_path: Path,
+) -> None:
+    cfg = HypragentConfig()
+    sync_vscode(tmp_path, cfg)
+    assert check_vscode(tmp_path, cfg) == []
+
+    settings_path = tmp_path / ".vscode" / "settings.json"
+    data = json.loads(settings_path.read_text(encoding="utf-8"))
+    data["custom.linuxPath"] = "/home/alice/.venv/bin/python"
+    data["custom.macPath"] = "/Users/alice/dev/tool"
+    data["custom.winPath"] = r"C:\Users\alice\tool.exe"
+    data["custom.homePath"] = "~/bin/tool"
+    data["custom.nested"] = {"paths": ["/opt/homebrew/bin/rg"]}
+    data["custom.goodWorkspacePath"] = "${workspaceFolder}/scripts/check.sh"
+    settings_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    issues = check_vscode(tmp_path, cfg)
+    assert len(issues) == 5
+    for key in (
+        "custom.linuxPath",
+        "custom.macPath",
+        "custom.winPath",
+        "custom.homePath",
+        "custom.nested.paths[0]",
+    ):
+        assert any(key in issue for issue in issues)
+    assert not any("custom.goodWorkspacePath" in issue for issue in issues)

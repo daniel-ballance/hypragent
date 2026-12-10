@@ -64,16 +64,4 @@ check-commits: ## Validate commits since merge-base with target branch
 	$(UV) run hypragent commits check --range $(if $(COMMIT_BASE),--base "$(COMMIT_BASE)")
 
 check: ## Run full Stage 1 verification gate
-	$(UV) run ruff format --check .
-	$(UV) run ruff check .
-	$(UV) run ty check
-	$(UV) run deptry src
-	$(UV) run vulture
-	$(UV) run rumdl check .
-	$(UV) run pytest
-	$(UV) run hypragent vscode check
-	$(UV) run hypragent hooks check
-	$(UV) run hypragent hygiene
-	$(UV) run hypragent shims
-	$(UV) run hypragent tests
-	git diff --check
+	$(UV) run hypragent gate

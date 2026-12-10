@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Literal
@@ -12,6 +13,12 @@ from hypragent.config import HypragentConfig, has_typescript_stack
 from hypragent.fs import atomic_write_text, format_json, read_json_object
 
 PlanStatus = Literal["create", "update", "unchanged"]
+
+_MACHINE_PATH_RE = re.compile(
+    r"^(?:/(?:Users|home|root|opt/homebrew|usr/local|private/var)/"
+    r"|[A-Za-z]:[/\\]"
+    r"|~[/\\])"
+)
 
 
 class FilePlan(BaseModel):
@@ -236,6 +243,29 @@ def _settings_drift(
     return reasons
 
 
+def _hardcoded_path_issues(value: object, prefix: str = "") -> list[str]:
+    """Flag machine-specific absolute paths in `.vscode/settings.json`."""
+    if isinstance(value, str):
+        if _MACHINE_PATH_RE.match(value.strip()):
+            return [
+                f"setting `{prefix}` contains machine-specific path {value!r}; "
+                "use a workspace-relative path or `${workspaceFolder}`"
+            ]
+        return []
+    if isinstance(value, list):
+        issues: list[str] = []
+        for idx, item in enumerate(value):
+            issues.extend(_hardcoded_path_issues(item, f"{prefix}[{idx}]"))
+        return issues
+    if isinstance(value, dict):
+        issues = []
+        for key, item in value.items():
+            dotted = f"{prefix}.{key}" if prefix else str(key)
+            issues.extend(_hardcoded_path_issues(item, dotted))
+        return issues
+    return []
+
+
 def _extensions_drift(existing: dict[str, object], required: list[str]) -> list[str]:
     raw_recs = existing.get("recommendations")
     if not isinstance(raw_recs, list):
@@ -256,15 +286,16 @@ def plan_vscode_sync(project_root: Path, config: HypragentConfig) -> list[FilePl
     managed_settings = desired_settings(config)
     if settings_path.is_file():
         current_settings = read_json_object(settings_path)
-        drift = _settings_drift(current_settings, managed_settings)
+        managed_drift = _settings_drift(current_settings, managed_settings)
+        drift = [*managed_drift, *_hardcoded_path_issues(current_settings)]
         merged_settings = merge_settings(current_settings, managed_settings)
         rendered = format_json(merged_settings)
         current_text = settings_path.read_text(encoding="utf-8")
         status: PlanStatus = (
-            "update" if drift or current_text != rendered else "unchanged"
+            "update" if managed_drift or current_text != rendered else "unchanged"
         )
     else:
-        drift = ["file does not exist"]
+        drift = ["file does not exist", *_hardcoded_path_issues(managed_settings)]
         rendered = format_json(managed_settings)
         status = "create"
     plans.append(

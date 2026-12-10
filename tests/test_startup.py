@@ -3,62 +3,30 @@
 from __future__ import annotations
 
 import importlib.metadata
-import json
-import subprocess
-import sys
+from pathlib import Path
 
 import hypragent
+from hypragent.config import HypragentConfig, PerfConfig, load_config
+from hypragent.perf import check_perf
 
-_FORBIDDEN_ON_LEAF_IMPORT = ("typer", "rich", "pydantic", "tomlkit")
-_FORBIDDEN_ON_CLI_HELP = (
-    "pydantic",
-    "pydantic_core",
-    "tomlkit",
-    "hypragent.init",
-    "hypragent.templates",
-    "hypragent.tests_audit",
-    "hypragent.verify",
-    "hypragent.live",
-    "hypragent.perf",
-    "hypragent.skills",
-)
-
-
-def _loaded_modules(code: str) -> set[str]:
-    proc = subprocess.run(
-        [sys.executable, "-c", code],
-        text=True,
-        capture_output=True,
-        check=True,
-    )
-    return set(json.loads(proc.stdout))
+_REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_package_version_matches_distribution_metadata() -> None:
     assert hypragent.__version__ == importlib.metadata.version("hypragent")
 
 
-def test_leaf_package_import_stays_lazy() -> None:
-    loaded = _loaded_modules(
-        "import json, sys, hypragent; print(json.dumps(sorted(sys.modules)))"
-    )
-    eager = [mod for mod in _FORBIDDEN_ON_LEAF_IMPORT if mod in loaded]
-    assert eager == [], f"Leaf import eagerly loaded heavy modules: {eager}"
+def test_configured_import_budgets_stay_lazy() -> None:
+    """Enforce `[tool.hypragent.perf.import_budgets]` as single source of truth."""
+    config = load_config(_REPO_ROOT)
+    budget_names = {rule.name for rule in config.perf.import_budgets}
+    assert {"leaf-import", "cli-help", "cli-version"}.issubset(budget_names)
 
-
-def test_cli_help_invocation_keeps_heavy_dependencies_lazy() -> None:
-    code = (
-        "import io, json, sys; from contextlib import redirect_stdout; "
-        "from hypragent.cli import app; "
-        "buf = io.StringIO(); "
-        "\ntry:\n"
-        "  with redirect_stdout(buf): app(['--help'], standalone_mode=False)\n"
-        "except SystemExit: pass\n"
-        "print(json.dumps(sorted(sys.modules)))"
+    budget_only = HypragentConfig(
+        perf=PerfConfig(import_budgets=config.perf.import_budgets)
     )
-    loaded = _loaded_modules(code)
-    eager = [mod for mod in _FORBIDDEN_ON_CLI_HELP if mod in loaded]
-    assert eager == [], f"CLI --help eagerly loaded heavy modules: {eager}"
+    report = check_perf(_REPO_ROOT, budget_only)
+    assert report.ok, [d.message for d in report.diagnostics]
 
 
 def test_init_help_renders_index_option_without_stripped_brackets() -> None:

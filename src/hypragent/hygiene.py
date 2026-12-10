@@ -207,6 +207,16 @@ def _check_python_ast(
             )
 
 
+def _matches_boundary_path(posix_path: str, prefix: str) -> bool:
+    cleaned = prefix.strip("/")
+    return (
+        posix_path == cleaned
+        or posix_path.startswith(f"{cleaned}/")
+        or f"/{cleaned}/" in posix_path
+        or posix_path.endswith(f"/{cleaned}")
+    )
+
+
 def _check_forbidden_import(
     rel_path: str,
     lineno: int,
@@ -219,6 +229,8 @@ def _check_forbidden_import(
     posix_path = Path(rel_path).as_posix()
     for rule in config.boundaries.forbid_imports:
         if not (posix_path.startswith(rule.source) or f"/{rule.source}" in posix_path):
+            continue
+        if any(_matches_boundary_path(posix_path, excl) for excl in rule.exclude):
             continue
         diagnostics.extend(
             Diagnostic(

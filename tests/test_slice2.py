@@ -126,6 +126,34 @@ def test_hygiene_enforces_caps_boundaries_test_rules_and_downward_ratchet(
     assert not ratchet_path.exists()
 
 
+def test_hygiene_forbid_imports_honors_exclude_prefixes(tmp_path: Path) -> None:
+    (tmp_path / "src" / "myapp" / "cli").mkdir(parents=True)
+    (tmp_path / "src" / "myapp" / "cli" / "app.py").write_text(
+        "import typer\n", encoding="utf-8"
+    )
+    (tmp_path / "src" / "myapp" / "core.py").write_text(
+        "import typer\n", encoding="utf-8"
+    )
+
+    cfg = HypragentConfig(
+        boundaries=BoundariesConfig(
+            forbid_imports=[
+                ForbidImportRule.model_validate(
+                    {
+                        "from": "src/myapp",
+                        "exclude": ["src/myapp/cli"],
+                        "forbid": ["typer"],
+                    }
+                )
+            ]
+        )
+    )
+    report = check_hygiene(tmp_path, cfg)
+    assert not report.ok
+    flagged = [d.path for d in report.diagnostics if d.rule == "hygiene:forbid-import"]
+    assert flagged == ["src/myapp/core.py"]
+
+
 def test_hygiene_catches_typescript_source_scraping_and_cross_test_imports(
     tmp_path: Path,
 ) -> None:

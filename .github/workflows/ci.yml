@@ -25,8 +25,8 @@ jobs:
       - name: Sync environment
         run: uv sync
 
-      - name: Run Stage 1 verification gate
-        run: uv run hypragent gate
+      - name: Run full Stage 0-4 verification gate
+        run: uv run hypragent gate --full
 
       - name: Validate PR commits and title
         if: github.event_name == 'pull_request'

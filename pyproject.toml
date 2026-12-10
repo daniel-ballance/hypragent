@@ -48,6 +48,12 @@ select = [
     "PLR0912",
     "PLR0915",
     "PERF",
+    "PIE",
+    "PTH1",
+    "S506",
+    "S602",
+    "SLF",
+    "T20",
     "TID251",
     "RUF",
 ]
@@ -57,9 +63,14 @@ max-complexity = 15
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "argparse".msg = "Use Typer and Rich for CLI commands."
+"optparse".msg = "Use Typer and Rich for CLI commands."
+"click".msg = "Use Typer and Rich for CLI commands."
 "requests".msg = "Use httpx2 (or httpx) for HTTP requests."
 "aiohttp".msg = "Use httpx2 (or httpx) for HTTP requests."
 "urllib.request".msg = "Use httpx2 (or httpx) for HTTP requests."
+"urllib3".msg = "Use httpx2 (or httpx) for HTTP requests."
+"unittest".msg = "Use pytest instead of unittest."
+"yaml.load".msg = "Use yaml.safe_load only."
 
 [tool.ty.terminal]
 error-on-warning = true
@@ -102,6 +113,18 @@ stacks = ["python"]
 [tool.hypragent.vscode]
 sync = true
 
+[tool.hypragent.boundaries]
+forbid_imports = [
+    { from = "src/hypragent", exclude = ["src/hypragent/cli"], forbid = ["typer", "rich", "hypragent.cli"] },
+    { from = "src/hypragent/__init__.py", forbid = ["typer", "rich", "pydantic", "tomlkit"] },
+    { from = "src/hypragent/diagnostics.py", forbid = ["typer", "rich", "tomlkit", "hypragent.cli", "hypragent.init", "hypragent.templates"] },
+    { from = "src/hypragent/fs.py", forbid = ["typer", "rich", "pydantic", "tomlkit", "hypragent.cli", "hypragent.init", "hypragent.templates"] },
+    { from = "src/hypragent/templates", forbid = ["typer", "rich", "tomlkit", "hypragent.cli", "hypragent.init", "hypragent.gate", "hypragent.hygiene", "hypragent.shims", "hypragent.deps", "hypragent.tests_audit", "hypragent.verify", "hypragent.live", "hypragent.perf", "hypragent.skills"] },
+]
+
+[tool.hypragent.tests]
+max_test_duration_ms = 5000
+
 [[tool.hypragent.live.targets]]
 name = "cli-version"
 kind = "cli"
@@ -117,7 +140,7 @@ uncovered_layers = [
 [[tool.hypragent.perf.import_budgets]]
 name = "leaf-import"
 import_module = "hypragent"
-forbid = ["typer", "rich", "pydantic", "tomlkit"]
+forbid = ["typer", "rich", "pydantic", "pydantic_core", "tomlkit"]
 
 [[tool.hypragent.perf.import_budgets]]
 name = "cli-help"
@@ -127,6 +150,45 @@ forbid = [
     "pydantic",
     "pydantic_core",
     "tomlkit",
+    "hypragent.config",
+    "hypragent.stage_config",
+    "hypragent.commits",
+    "hypragent.git_commits",
+    "hypragent.hooks",
+    "hypragent.vscode",
+    "hypragent.deps",
+    "hypragent.hygiene",
+    "hypragent.shims",
+    "hypragent.gate",
+    "hypragent.pyproject_merge",
+    "hypragent.ts_merge",
+    "hypragent.init",
+    "hypragent.templates",
+    "hypragent.tests_audit",
+    "hypragent.verify",
+    "hypragent.live",
+    "hypragent.perf",
+    "hypragent.skills",
+]
+
+[[tool.hypragent.perf.import_budgets]]
+name = "cli-version"
+cli_callable = "hypragent.cli:app"
+cli_args = ["version"]
+forbid = [
+    "tomlkit",
+    "hypragent.config",
+    "hypragent.stage_config",
+    "hypragent.commits",
+    "hypragent.git_commits",
+    "hypragent.hooks",
+    "hypragent.vscode",
+    "hypragent.deps",
+    "hypragent.hygiene",
+    "hypragent.shims",
+    "hypragent.gate",
+    "hypragent.pyproject_merge",
+    "hypragent.ts_merge",
     "hypragent.init",
     "hypragent.templates",
     "hypragent.tests_audit",
