@@ -1,0 +1,391 @@
+"""Stage 3 deterministic live smoke validation over real subprocesses and sockets."""
+
+from __future__ import annotations
+
+import http.client
+import os
+import re
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, Field
+
+from hypragent.config import (
+    HypragentConfig,
+    LiveSmokeTarget,
+    LiveTargetKind,
+    LiveTier,
+    resolve_project_root,
+)
+from hypragent.diagnostics import Diagnostic
+from hypragent.fs import atomic_write_text, format_json
+
+NO_TARGETS_SUMMARY = (
+    "No live validation targets configured under [tool.hypragent.live]."
+)
+DEFAULT_TIER2_GAP = (
+    "Tier 2 automated smoke only; real device/compositor fidelity not verified."
+)
+_POLL_INTERVAL_SECONDS = 0.05
+_MAX_ATTEMPT_SECONDS = 2.0
+_TERMINATE_GRACE_SECONDS = 5
+_MAX_BODY_BYTES = 1_000_000
+
+
+class LiveTargetOutcome(BaseModel):
+    """Outcome of one live smoke target, including its honest coverage gaps."""
+
+    name: str
+    kind: LiveTargetKind
+    tier: LiveTier
+    ok: bool
+    duration_ms: int
+    command: str
+    status_code: int | None = None
+    artifact_path: str | None = None
+    uncovered_layers: list[str] = Field(default_factory=list)
+    detail: str = ""
+
+
+class LiveReport(BaseModel):
+    """Unified JSON report returned by `hypragent live`."""
+
+    check: str = "live"
+    stage: int = 3
+    ok: bool
+    targets: list[LiveTargetOutcome] = Field(default_factory=list)
+    artifacts: list[str] = Field(default_factory=list)
+    uncovered_layers: list[str] = Field(default_factory=list)
+    diagnostics: list[Diagnostic] = Field(default_factory=list)
+    summary: str | None = None
+
+
+class _Failure(NamedTuple):
+    rule: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class _Probe:
+    """Raw result of driving one target before artifacts are written."""
+
+    command: str
+    log: str
+    failure: _Failure | None = None
+    status_code: int | None = None
+
+
+def _spawn_env() -> dict[str, str]:
+    # Imported lazily so `hypragent.gate` can depend on this module without a cycle.
+    from hypragent.gate import clean_subprocess_env
+
+    return clean_subprocess_env()
+
+
+def _substitute(text: str, values: dict[str, str]) -> str:
+    for key, value in values.items():
+        text = text.replace(f"{{{key}}}", value)
+    return text
+
+
+def _as_text(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    return (
+        value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
+    )
+
+
+def _log_names(targets: list[LiveSmokeTarget]) -> dict[int, str]:
+    """Map each target index to a filesystem-safe, collision-free log stem."""
+    seen: dict[str, int] = {}
+    names: dict[int, str] = {}
+    for idx, target in enumerate(targets):
+        base = re.sub(r"[^A-Za-z0-9._-]+", "-", target.name).strip("-.") or "target"
+        seen[base] = seen.get(base, 0) + 1
+        names[idx] = base if seen[base] == 1 else f"{base}-{seen[base]}"
+    return names
+
+
+def _probe_command(target: LiveSmokeTarget, argv: list[str], cwd: Path) -> _Probe:
+    command = shlex.join(argv)
+    try:
+        proc = subprocess.run(
+            argv,
+            cwd=cwd,
+            env=_spawn_env(),
+            timeout=target.timeout_seconds,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        log = f"$ {command}\n{_as_text(exc.stdout)}{_as_text(exc.stderr)}"
+        detail = f"Command timed out after {target.timeout_seconds}s."
+        return _Probe(command, log, _Failure("live:command-failed", detail))
+    except OSError as exc:
+        detail = f"Command could not be started: {exc}"
+        return _Probe(
+            command, f"$ {command}\n{exc}\n", _Failure("live:command-failed", detail)
+        )
+
+    log = (
+        f"$ {command}\nexit code: {proc.returncode}\n"
+        f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}"
+    )
+    failure: _Failure | None = None
+    if proc.returncode != 0:
+        failure = _Failure(
+            "live:command-failed", f"Command exited with code {proc.returncode}."
+        )
+    elif target.expect_stdout is not None and target.expect_stdout not in proc.stdout:
+        failure = _Failure(
+            "live:stdout-mismatch",
+            f"Expected stdout to contain {target.expect_stdout!r}.",
+        )
+    return _Probe(command, log, failure)
+
+
+def _reserve_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _http_get(url: str, timeout: float) -> tuple[int, str]:
+    parts = urlsplit(url)
+    connection_cls = (
+        http.client.HTTPSConnection
+        if parts.scheme == "https"
+        else http.client.HTTPConnection
+    )
+    conn = connection_cls(parts.hostname or "127.0.0.1", parts.port, timeout=timeout)
+    try:
+        path = parts.path or "/"
+        conn.request("GET", f"{path}?{parts.query}" if parts.query else path)
+        response = conn.getresponse()
+        body = response.read(_MAX_BODY_BYTES).decode("utf-8", errors="replace")
+        return response.status, body
+    finally:
+        conn.close()
+
+
+def _await_response(
+    proc: subprocess.Popen[str], url: str, timeout_seconds: int
+) -> tuple[int, str] | _Failure:
+    """Poll `url` until any HTTP response, server exit, or the deadline."""
+    deadline = time.monotonic() + timeout_seconds
+    waiter = threading.Event()
+    last_error = "no connection attempt completed"
+    while True:
+        exit_code = proc.poll()
+        if exit_code is not None:
+            return _Failure(
+                "live:command-failed",
+                f"Server exited with code {exit_code} before {url} responded.",
+            )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return _Failure(
+                "live:not-ready",
+                f"{url} did not respond within {timeout_seconds}s "
+                f"(last error: {last_error}).",
+            )
+        try:
+            return _http_get(url, min(remaining, _MAX_ATTEMPT_SECONDS))
+        except (OSError, http.client.HTTPException) as exc:
+            last_error = str(exc) or type(exc).__name__
+        waiter.wait(_POLL_INTERVAL_SECONDS)
+
+
+def _signal_group(proc: subprocess.Popen[str], sig: signal.Signals) -> None:
+    """Signal only the run-owned process group (session leader is `proc`)."""
+    try:
+        if sys.platform == "win32":
+            proc.terminate()
+        else:
+            os.killpg(proc.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        return
+
+
+def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
+    """Stop the spawned server group: SIGTERM, bounded wait, then SIGKILL."""
+    _signal_group(proc, signal.SIGTERM)
+    try:
+        proc.wait(timeout=_TERMINATE_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        _signal_group(proc, signal.SIGKILL)
+        proc.wait(timeout=_TERMINATE_GRACE_SECONDS)
+
+
+def _drain(proc: subprocess.Popen[str], sink: list[str]) -> None:
+    if proc.stdout is not None:
+        sink.extend(proc.stdout)
+
+
+def _probe_server(
+    target: LiveSmokeTarget, argv: list[str], url: str, cwd: Path
+) -> _Probe:
+    command = shlex.join(argv)
+    if urlsplit(url).scheme not in {"http", "https"}:
+        detail = f"`ready_url` must be an http(s) URL: {url!r}."
+        failure = _Failure("live:invalid-ready-url", detail)
+        return _Probe(command, f"$ {command}\n", failure)
+    try:
+        proc = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            env=_spawn_env(),
+            start_new_session=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+    except OSError as exc:
+        detail = f"Server could not be started: {exc}"
+        return _Probe(
+            command, f"$ {command}\n{exc}\n", _Failure("live:command-failed", detail)
+        )
+
+    server_output: list[str] = []
+    reader = threading.Thread(target=_drain, args=(proc, server_output), daemon=True)
+    reader.start()
+    try:
+        response = _await_response(proc, url, target.timeout_seconds)
+    finally:
+        _terminate_process_group(proc)
+        reader.join(timeout=_TERMINATE_GRACE_SECONDS)
+        if not reader.is_alive() and proc.stdout is not None:
+            proc.stdout.close()
+
+    server_log = f"--- server log ---\n{''.join(server_output)}"
+    if isinstance(response, _Failure):
+        return _Probe(command, f"$ {command}\n{server_log}", response)
+
+    status, body = response
+    log = f"$ {command}\nGET {url} -> {status}\n--- response body ---\n{body}\n"
+    failure: _Failure | None = None
+    if status != target.expect_status:
+        failure = _Failure(
+            "live:status-mismatch",
+            f"Expected HTTP {target.expect_status} from {url}, got {status}.",
+        )
+    elif target.expect_stdout is not None and target.expect_stdout not in body:
+        failure = _Failure(
+            "live:stdout-mismatch",
+            f"Expected response body to contain {target.expect_stdout!r}.",
+        )
+    return _Probe(command, log + server_log, failure, status_code=status)
+
+
+def _run_target(
+    target: LiveSmokeTarget, root: Path, artifacts_rel: str, log_name: str
+) -> tuple[LiveTargetOutcome, Diagnostic | None]:
+    artifacts_dir = root / artifacts_rel
+    values = {"artifacts_dir": str(artifacts_dir)}
+    cwd = root / target.cwd
+    started = time.perf_counter()
+    if target.kind in {"api", "web"}:
+        values["port"] = str(_reserve_loopback_port())
+        probe = _probe_server(
+            target,
+            [_substitute(part, values) for part in target.command],
+            _substitute(target.ready_url or "", values),
+            cwd,
+        )
+    else:
+        probe = _probe_command(
+            target, [_substitute(part, values) for part in target.command], cwd
+        )
+    duration_ms = int((time.perf_counter() - started) * 1000)
+
+    artifact_rel = f"{artifacts_rel}/{log_name}.log"
+    atomic_write_text(root / artifact_rel, probe.log)
+    uncovered = list(target.uncovered_layers)
+    if not uncovered and target.tier == "tier2":
+        uncovered = [DEFAULT_TIER2_GAP]
+    outcome = LiveTargetOutcome(
+        name=target.name,
+        kind=target.kind,
+        tier=target.tier,
+        ok=probe.failure is None,
+        duration_ms=duration_ms,
+        command=probe.command,
+        status_code=probe.status_code,
+        artifact_path=artifact_rel,
+        uncovered_layers=uncovered,
+        detail=probe.failure.detail if probe.failure is not None else "",
+    )
+    if probe.failure is None:
+        return outcome, None
+    return outcome, Diagnostic(
+        rule=probe.failure.rule,
+        message=f"Live target `{target.name}` failed: {probe.failure.detail}",
+        path=artifact_rel,
+        hint="Inspect the captured log artifact before changing code.",
+    )
+
+
+def run_live_validation(
+    project_root: Path,
+    config: HypragentConfig,
+    *,
+    target_filter: str | None = None,
+) -> LiveReport:
+    """Run the configured Stage 3 live smoke targets and write evidence artifacts."""
+    root = resolve_project_root(project_root)
+    targets = config.live.targets
+    log_names = _log_names(targets)
+    selected = [
+        (idx, target)
+        for idx, target in enumerate(targets)
+        if target_filter is None or target.name == target_filter
+    ]
+    if target_filter is not None and not selected:
+        raise ValueError(f"Unknown live target: {target_filter!r}")
+    if not selected:
+        return LiveReport(ok=True, summary=NO_TARGETS_SUMMARY)
+
+    artifacts_rel = config.live.artifacts_dir
+    (root / artifacts_rel).mkdir(parents=True, exist_ok=True)
+    outcomes: list[LiveTargetOutcome] = []
+    diagnostics: list[Diagnostic] = []
+    for idx, target in selected:
+        outcome, diagnostic = _run_target(target, root, artifacts_rel, log_names[idx])
+        outcomes.append(outcome)
+        if diagnostic is not None:
+            diagnostics.append(diagnostic)
+
+    report_rel = f"{artifacts_rel}/report.json"
+    passed = sum(1 for outcome in outcomes if outcome.ok)
+    uncovered = list(
+        dict.fromkeys(layer for o in outcomes for layer in o.uncovered_layers)
+    )
+    report = LiveReport(
+        ok=passed == len(outcomes),
+        targets=outcomes,
+        artifacts=[
+            *(f"{artifacts_rel}/{log_names[idx]}.log" for idx, _ in selected),
+            report_rel,
+        ],
+        uncovered_layers=uncovered,
+        diagnostics=diagnostics,
+        summary=(
+            f"{passed}/{len(outcomes)} live targets passed; "
+            f"{len(uncovered)} uncovered layer(s) recorded."
+        ),
+    )
+    atomic_write_text(root / report_rel, format_json(report.model_dump()))
+    return report
