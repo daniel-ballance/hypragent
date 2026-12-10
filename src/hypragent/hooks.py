@@ -14,11 +14,15 @@ from hypragent.config import HypragentConfig
 from hypragent.fs import atomic_write_text
 
 MANAGED_HOOK_MARKER = "# Managed by hypragent (`hypragent hooks sync`)."
+HYPRAGENT_INSTALL_URL = "git+https://github.com/daniel-ballance/hypragent.git"
 
 HookPlanStatus = Literal["create", "update", "remove", "conflict", "unchanged"]
 HookActivationStatus = Literal[
     "activated",
+    "would_activate",
     "already_active",
+    "skipped_subdirectory",
+    "skipped_existing_hooks",
     "skipped_multi_worktree",
     "skipped_custom",
     "no_git",
@@ -36,7 +40,7 @@ class HookPlan(BaseModel):
 
 
 class HookActivationResult(BaseModel):
-    """Outcome of configuring `core.hooksPath` in git."""
+    """Outcome (or dry-run plan) of configuring `core.hooksPath` in git."""
 
     status: HookActivationStatus
     message: str | None = None
@@ -50,13 +54,14 @@ class HookSyncResult(BaseModel):
 
 
 def _render_wrapper(subcommand_args: str, *, fail_open: bool) -> str:
+    install_cmd = f"uv tool install {HYPRAGENT_INSTALL_URL}"
     missing_action = (
-        "  echo 'hypragent warning: hypragent not found; skipping prepare-commit-msg "
-        "(install via `uv tool install hypragent`).' >&2\n"
+        "  echo 'hypragent warning: hypragent not found on PATH; skipping "
+        f"prepare-commit-msg (install via `{install_cmd}`).' >&2\n"
         "  exit 0\n"
         if fail_open
         else "  echo 'hypragent error: hypragent not found on PATH. "
-        "Install via `uv tool install hypragent` or run inside a project venv.' >&2\n"
+        f"Install via `{install_cmd}` or run inside a project venv.' >&2\n"
         "  exit 127\n"
     )
     return (
@@ -76,9 +81,6 @@ def _render_wrapper(subcommand_args: str, *, fail_open: bool) -> str:
         "fi\n"
         "if command -v hypragent >/dev/null 2>&1; then\n"
         f"  exec hypragent {subcommand_args}\n"
-        "fi\n"
-        "if command -v uvx >/dev/null 2>&1; then\n"
-        f"  exec uvx --quiet hypragent {subcommand_args}\n"
         "fi\n"
         f"{missing_action}"
     )
@@ -161,18 +163,55 @@ def plan_hooks_sync(
     return plans
 
 
-def is_inside_git_worktree(project_root: Path) -> bool:
-    """Return True if `project_root` is inside a git working tree."""
-    if not project_root.exists():
-        return False
+def git_toplevel(project_root: Path) -> Path | None:
+    """Return the enclosing git worktree toplevel directory, or None if not in git."""
+    probe = project_root.resolve()
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    if not probe.is_dir():
+        return None
     proc = subprocess.run(
-        ["git", "rev-parse", "--is-inside-work-tree"],
-        cwd=project_root,
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=probe,
         text=True,
         capture_output=True,
         check=False,
     )
-    return proc.returncode == 0 and proc.stdout.strip() == "true"
+    if proc.returncode != 0:
+        return None
+    raw = proc.stdout.strip()
+    return Path(raw).resolve() if raw else None
+
+
+def is_inside_git_worktree(project_root: Path) -> bool:
+    """Return True if `project_root` is inside a git working tree."""
+    return git_toplevel(project_root) is not None
+
+
+def detect_existing_git_hooks(repo_root: Path) -> list[str]:
+    """Return active non-sample hook filenames in the repo's default `.git/hooks/`."""
+    proc = subprocess.run(
+        ["git", "rev-parse", "--git-path", "hooks"],
+        cwd=repo_root,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return []
+    raw_dir = proc.stdout.strip()
+    if not raw_dir:
+        return []
+    hooks_dir = Path(raw_dir)
+    if not hooks_dir.is_absolute():
+        hooks_dir = (repo_root / hooks_dir).resolve()
+    if not hooks_dir.is_dir():
+        return []
+    return sorted(
+        entry.name
+        for entry in hooks_dir.iterdir()
+        if entry.is_file() and not entry.name.endswith(".sample")
+    )
 
 
 def list_git_worktrees(project_root: Path) -> list[Path]:
@@ -225,16 +264,28 @@ def _worktree_config_enabled(project_root: Path) -> bool:
     return proc.returncode == 0 and proc.stdout.strip().lower() == "true"
 
 
-def activate_git_hooks(
+def plan_hook_activation(
     project_root: Path,
     *,
     skip_if_multi_worktree: bool = False,
+    force: bool = False,
 ) -> HookActivationResult:
-    """Configure `core.hooksPath = .githooks` with worktree and override safety."""
-    if not is_inside_git_worktree(project_root):
+    """Preview `core.hooksPath` activation without mutating git configuration."""
+    resolved = project_root.resolve()
+    toplevel = git_toplevel(resolved)
+    if toplevel is None:
         return HookActivationResult(status="no_git")
 
-    existing = _effective_hooks_path(project_root)
+    if resolved != toplevel:
+        return HookActivationResult(
+            status="skipped_subdirectory",
+            message=(
+                "Skipped setting git core.hooksPath because this project is inside "
+                f"parent git repository `{toplevel}` (manage hooks at the repo root)."
+            ),
+        )
+
+    existing = _effective_hooks_path(resolved)
     if existing == ".githooks":
         return HookActivationResult(status="already_active")
     if existing:
@@ -243,8 +294,21 @@ def activate_git_hooks(
             message=f"Kept existing git core.hooksPath={existing!r}.",
         )
 
-    worktrees = list_git_worktrees(project_root)
-    use_worktree_scope = _worktree_config_enabled(project_root)
+    if not force:
+        existing_default_hooks = detect_existing_git_hooks(toplevel)
+        if existing_default_hooks:
+            names = ", ".join(existing_default_hooks)
+            return HookActivationResult(
+                status="skipped_existing_hooks",
+                message=(
+                    "Skipped setting core.hooksPath=.githooks because existing "
+                    f"`.git/hooks/` scripts were detected ({names}); run "
+                    "`hypragent hooks sync --force` to switch."
+                ),
+            )
+
+    worktrees = list_git_worktrees(resolved)
+    use_worktree_scope = _worktree_config_enabled(resolved)
     if skip_if_multi_worktree and len(worktrees) > 1 and not use_worktree_scope:
         return HookActivationResult(
             status="skipped_multi_worktree",
@@ -256,10 +320,34 @@ def activate_git_hooks(
             ),
         )
 
+    scope_desc = "worktree git config" if use_worktree_scope else "git config"
+    return HookActivationResult(
+        status="would_activate",
+        message=f"Would set {scope_desc} core.hooksPath=.githooks.",
+    )
+
+
+def activate_git_hooks(
+    project_root: Path,
+    *,
+    skip_if_multi_worktree: bool = False,
+    force: bool = False,
+) -> HookActivationResult:
+    """Configure `core.hooksPath = .githooks` safely (root-only, non-destructive)."""
+    plan = plan_hook_activation(
+        project_root,
+        skip_if_multi_worktree=skip_if_multi_worktree,
+        force=force,
+    )
+    if plan.status != "would_activate":
+        return plan
+
+    resolved = project_root.resolve()
+    use_worktree_scope = _worktree_config_enabled(resolved)
     scope_flag = "--worktree" if use_worktree_scope else "--local"
     proc = subprocess.run(
         ["git", "config", scope_flag, "core.hooksPath", ".githooks"],
-        cwd=project_root,
+        cwd=resolved,
         text=True,
         capture_output=True,
         check=False,
@@ -273,10 +361,11 @@ def activate_git_hooks(
             message="Set worktree git config core.hooksPath=.githooks.",
         )
 
+    worktrees = list_git_worktrees(resolved)
     missing_siblings = [
         wt
         for wt in worktrees
-        if wt.resolve() != project_root.resolve() and not (wt / ".githooks").is_dir()
+        if wt.resolve() != resolved and not (wt / ".githooks").is_dir()
     ]
     if missing_siblings:
         return HookActivationResult(
@@ -314,14 +403,22 @@ def sync_hooks(
                 )
             elif plan.status == "remove":
                 (project_root / plan.path).unlink(missing_ok=True)
-    if dry_run or not activate:
+    if not activate:
         return HookSyncResult(
             plans=plans,
             activation=HookActivationResult(status="skipped_disabled"),
         )
+    if dry_run:
+        activation = plan_hook_activation(
+            project_root,
+            skip_if_multi_worktree=skip_if_multi_worktree,
+            force=force,
+        )
+        return HookSyncResult(plans=plans, activation=activation)
     activation = activate_git_hooks(
         project_root,
         skip_if_multi_worktree=skip_if_multi_worktree,
+        force=force,
     )
     return HookSyncResult(plans=plans, activation=activation)
 
@@ -336,10 +433,17 @@ def check_hooks(project_root: Path, config: HypragentConfig) -> list[str]:
 
 
 def hook_activation_warning(project_root: Path) -> str | None:
-    """Return a non-fatal warning if git repo hooks are not pointing at `.githooks`."""
-    if not is_inside_git_worktree(project_root):
+    """Return a non-fatal warning if git hooks are inactive or in a subdirectory."""
+    resolved = project_root.resolve()
+    toplevel = git_toplevel(resolved)
+    if toplevel is None:
         return None
-    active = _effective_hooks_path(project_root)
+    if resolved != toplevel:
+        return (
+            f"Project is inside parent git repo `{toplevel}`; `.githooks/` here is "
+            "not active unless hooks are configured at the repository root."
+        )
+    active = _effective_hooks_path(resolved)
     if active != ".githooks":
         return (
             "Git hooks are not active (`core.hooksPath` is "

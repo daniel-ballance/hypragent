@@ -14,8 +14,5 @@ fi
 if command -v hypragent >/dev/null 2>&1; then
   exec hypragent commits check "$repo_root" --hook --file "$1"
 fi
-if command -v uvx >/dev/null 2>&1; then
-  exec uvx --quiet hypragent commits check "$repo_root" --hook --file "$1"
-fi
-  echo 'hypragent error: hypragent not found on PATH. Install via `uv tool install hypragent` or run inside a project venv.' >&2
+  echo 'hypragent error: hypragent not found on PATH. Install via `uv tool install git+https://github.com/daniel-ballance/hypragent.git` or run inside a project venv.' >&2
   exit 127

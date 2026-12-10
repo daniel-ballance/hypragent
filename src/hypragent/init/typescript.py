@@ -14,7 +14,6 @@ from hypragent.config import (
 from hypragent.fs import parse_jsonc_object, read_json_object
 from hypragent.hooks import is_inside_git_worktree, plan_hooks_sync, sync_hooks
 from hypragent.init.common import (
-    FileAction,
     InitOptions,
     InitResult,
     PlannedWrite,
@@ -22,7 +21,7 @@ from hypragent.init.common import (
     hook_conflict_notes,
     plan_merged_file,
     plan_seed_file,
-    plan_status_to_action,
+    preview_plan_action,
     run_cmd,
     run_init_verification,
     should_seed_ci,
@@ -101,6 +100,22 @@ def _starter_source_files(
     ]
 
 
+def _detect_ts_source_dir(pkg_root: Path) -> str:
+    for candidate in ("src", "lib", "app"):
+        if (pkg_root / candidate).is_dir():
+            return candidate
+    return "src"
+
+
+def _detect_other_js_lockfile(root: Path) -> str | None:
+    if (root / "pnpm-lock.yaml").is_file():
+        return None
+    for name in ("package-lock.json", "yarn.lock", "bun.lock", "bun.lockb"):
+        if (root / name).is_file():
+            return name
+    return None
+
+
 def plan_ts_package(
     pkg_root: Path,
     *,
@@ -127,6 +142,8 @@ def plan_ts_package(
     effective_framework = (
         framework if framework is not None else detect_web_framework(existing_pkg_data)
     )
+    source_dir = "src" if greenfield else _detect_ts_source_dir(pkg_root)
+    include_vite_config = greenfield or (pkg_root / "vite.config.ts").is_file()
 
     merged_pkg = merge_package_json(
         existing_pkg_raw,
@@ -134,6 +151,8 @@ def plan_ts_package(
         profile=profile,
         framework=effective_framework,
         standalone=standalone,
+        source_dir=source_dir,
+        include_vite_config=include_vite_config,
     )
     existing_ts_raw = (
         tsconfig_json.read_text(encoding="utf-8") if tsconfig_json.is_file() else ""
@@ -147,16 +166,18 @@ def plan_ts_package(
         plan_merged_file(
             tsconfig_json, f"{path_prefix}tsconfig.json", merged_ts, dry_run=dry_run
         ),
-        plan_seed_file(
-            pkg_root,
-            "vite.config.ts",
-            render_vite_config(profile=profile, framework=effective_framework),
-            path_prefix=path_prefix,
-            dry_run=dry_run,
-        ),
     ]
 
     if greenfield:
+        writes.append(
+            plan_seed_file(
+                pkg_root,
+                "vite.config.ts",
+                render_vite_config(profile=profile, framework=effective_framework),
+                path_prefix=path_prefix,
+                dry_run=dry_run,
+            )
+        )
         for rel_path, content in _starter_source_files(
             project_name, profile=profile, framework=effective_framework
         ):
@@ -216,7 +237,6 @@ def _plan_ts_repo_seeds(
     project_name: str,
     options: InitOptions,
     framework: WebFramework | None,
-    config: HypragentConfig,
     seed_ci: bool,
 ) -> list[PlannedWrite]:
     writes: list[PlannedWrite] = [
@@ -226,7 +246,7 @@ def _plan_ts_repo_seeds(
         plan_seed_file(
             root,
             "Makefile",
-            render_ts_makefile(project_name, config=config),
+            render_ts_makefile(project_name),
             dry_run=options.dry_run,
         ),
         plan_seed_file(
@@ -244,7 +264,6 @@ def _plan_ts_repo_seeds(
                 project_name,
                 profile=options.profile,
                 framework=framework,
-                config=config,
             ),
             dry_run=options.dry_run,
         ),
@@ -254,7 +273,7 @@ def _plan_ts_repo_seeds(
             plan_seed_file(
                 root,
                 ".github/workflows/ci.yml",
-                render_ts_ci_workflow(config=config),
+                render_ts_ci_workflow(),
                 dry_run=options.dry_run,
             )
         )
@@ -290,7 +309,6 @@ def init_standalone_typescript(options: InitOptions) -> InitResult:
             project_name=project_name,
             options=options,
             framework=framework,
-            config=config,
             seed_ci=seed_ci,
         )
     )
@@ -311,9 +329,8 @@ def init_standalone_typescript(options: InitOptions) -> InitResult:
         skip_if_multi_worktree=True,
     )
     actions.extend(
-        FileAction(
-            path=plan.path,
-            kind=plan_status_to_action(plan.status, dry_run=options.dry_run),
+        preview_plan_action(
+            root, plan.path, plan.status, plan.content, dry_run=options.dry_run
         )
         for plan in hook_sync.plans
     )
@@ -321,14 +338,21 @@ def init_standalone_typescript(options: InitOptions) -> InitResult:
         vscode_plans if options.dry_run else sync_vscode(root, config, dry_run=False)
     )
     actions.extend(
-        FileAction(
-            path=plan.path,
-            kind=plan_status_to_action(plan.status, dry_run=options.dry_run),
+        preview_plan_action(
+            root, plan.path, plan.status, plan.content, dry_run=options.dry_run
         )
         for plan in vscode_applied
     )
+    other_lockfile = _detect_other_js_lockfile(root)
+    lockfile_note = (
+        f"Detected `{other_lockfile}` (preserved untouched); hypragent's generated "
+        "scripts and `hypragent gate` assume `pnpm`."
+        if other_lockfile is not None
+        else None
+    )
     notes = [
         *([] if ci_note is None else [ci_note]),
+        *([] if lockfile_note is None else [lockfile_note]),
         *hook_conflict_notes(hook_plans),
         *(
             []

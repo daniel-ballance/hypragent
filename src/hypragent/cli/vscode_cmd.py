@@ -8,7 +8,13 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
-from hypragent.cli.common import console, emit_json, err_console, fail
+from hypragent.cli.common import (
+    console,
+    emit_json,
+    err_console,
+    fail,
+    require_existing_dir,
+)
 
 vscode_app = typer.Typer(
     help=(
@@ -34,7 +40,7 @@ def vscode_sync(
     from hypragent.config import load_config
     from hypragent.vscode import sync_vscode
 
-    root = path.resolve()
+    root = require_existing_dir(path, as_json=as_json)
     try:
         config = load_config(root)
         plans = sync_vscode(root, config, dry_run=dry_run)
@@ -81,7 +87,7 @@ def vscode_check(
     from hypragent.diagnostics import Diagnostic
     from hypragent.vscode import check_vscode
 
-    root = path.resolve()
+    root = require_existing_dir(path, as_json=as_json)
     try:
         config = load_config(root)
         issues = check_vscode(root, config)

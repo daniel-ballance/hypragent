@@ -102,6 +102,25 @@ def test_merge_tsconfig_json_is_idempotent_and_preserves_overrides(
     extra_include: str,
     framework: WebFramework | None,
 ) -> None:
+    # 1. Greenfield (empty) populates full strict defaults + `include`.
+    fresh_once = merge_tsconfig_json("", framework=framework)
+    fresh_twice = merge_tsconfig_json(fresh_once, framework=framework)
+    assert fresh_twice == fresh_once
+    fresh_parsed = json.loads(fresh_once)
+    fresh_opts = fresh_parsed["compilerOptions"]
+    assert fresh_opts["strict"] is True
+    assert fresh_parsed["include"] == ["src", "vite.config.ts"]
+    if framework is None:
+        assert fresh_opts["types"] == ["node"]
+        assert "jsx" not in fresh_opts
+    elif framework == "react":
+        assert fresh_opts["jsx"] == "react-jsx"
+        assert fresh_opts["types"] == ["vite/client"]
+    else:
+        assert fresh_opts["resolveJsonModule"] is True
+        assert fresh_opts["types"] == ["vite/client"]
+
+    # 2. Brownfield only merges missing strictness flags; never rewrites include/emit.
     raw = json.dumps(
         {
             "compilerOptions": {"target": "ES2024", "baseUrl": "."},
@@ -120,18 +139,9 @@ def test_merge_tsconfig_json_is_idempotent_and_preserves_overrides(
     assert opts["strict"] is True
     assert opts["noUncheckedIndexedAccess"] is True
     assert opts["verbatimModuleSyntax"] is True
-    assert extra_include in parsed["include"]
-    assert "src" in parsed["include"]
-    assert "vite.config.ts" in parsed["include"]
-    if framework is None:
-        assert opts["types"] == ["node"]
-        assert "jsx" not in opts
-    elif framework == "react":
-        assert opts["jsx"] == "react-jsx"
-        assert opts["types"] == ["vite/client"]
-    else:
-        assert opts["resolveJsonModule"] is True
-        assert opts["types"] == ["vite/client"]
+    assert parsed["include"] == [extra_include]
+    assert "noEmit" not in opts
+    assert "types" not in opts
 
 
 def test_normalize_npm_name_supports_unscoped_and_scoped_names() -> None:
@@ -489,13 +499,59 @@ def test_scoped_ts_cli_nested_git_safety_and_ci_workflow_pins(tmp_path: Path) ->
     assert "version: 12" in ci_text
     assert "astral-sh/setup-uv@v5" in ci_text
     assert "node-version: '22'" in ci_text
-    assert "uvx hypragent vscode check" in ci_text
-    assert "uvx hypragent hygiene" in ci_text
+    assert (
+        "uv tool install git+https://github.com/daniel-ballance/hypragent.git"
+        in ci_text
+    )
+    assert "run: hypragent gate" in ci_text
+    assert "git rev-parse --verify -q HEAD~1" in ci_text
+    assert "uvx hypragent" not in ci_text
+    # Parent git repo must not have core.hooksPath mutated by child init.
+    parent_cfg = subprocess.run(
+        ["git", "config", "--local", "--get", "core.hooksPath"],
+        cwd=parent,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert parent_cfg.returncode != 0
+
+
+def test_brownfield_npm_lib_preserves_implicit_tsconfig_and_warns_lockfile(
+    tmp_path: Path,
+) -> None:
+    proj = tmp_path / "npm-lib"
+    (proj / "lib").mkdir(parents=True)
+    (proj / "lib" / "main.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    (proj / "package.json").write_text(
+        json.dumps({"name": "npm-lib", "scripts": {"build": "tsc"}}) + "\n",
+        encoding="utf-8",
+    )
+    (proj / "package-lock.json").write_text("{}\n", encoding="utf-8")
+    (proj / "tsconfig.json").write_text(
+        json.dumps({"compilerOptions": {"outDir": "dist"}}) + "\n",
+        encoding="utf-8",
+    )
+
+    res = init_project(InitOptions(target_dir=proj, verify=False))
+    assert res.mode == "brownfield"
+    assert any("package-lock.json" in note for note in res.notes)
+    assert not (proj / "vite.config.ts").exists()
+    tsconfig = json.loads((proj / "tsconfig.json").read_text(encoding="utf-8"))
+    assert "include" not in tsconfig
+    assert "noEmit" not in tsconfig["compilerOptions"]
+    assert tsconfig["compilerOptions"]["strict"] is True
+    pkg = json.loads((proj / "package.json").read_text(encoding="utf-8"))
+    assert pkg["scripts"]["build"] == "tsc"
+    assert pkg["scripts"]["lint"] == "oxlint --deny-warnings lib"
+    assert pkg["knip"] == {"project": ["lib/**/*.ts"]}
 
 
 def test_explicit_ts_stack_ignores_tooling_only_pyproject_and_validates_config(
     tmp_path: Path,
 ) -> None:
+    from hypragent.steps import stage1_steps
+
     mixed = tmp_path / "ts-with-toml"
     mixed.mkdir()
     (mixed / "pyproject.toml").write_text(
@@ -504,6 +560,10 @@ def test_explicit_ts_stack_ignores_tooling_only_pyproject_and_validates_config(
     init_project(
         InitOptions(target_dir=mixed, primary_stack="typescript", verify=False)
     )
+    cfg = load_config(mixed)
+    assert cfg.stacks == ["typescript"]
+    assert check_vscode(mixed, cfg) == []
+    assert any(s.name == "pnpm check" for s in stage1_steps(cfg))
     settings_data = json.loads(
         (mixed / ".vscode" / "settings.json").read_text(encoding="utf-8")
     )

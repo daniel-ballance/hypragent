@@ -237,11 +237,17 @@ def _merge_tool_linters(
     profile: Profile,
     with_db: bool,
     py_minor: int,
+    source_roots: Sequence[str] | None = None,
 ) -> None:
+    resolved_roots = (
+        list(source_roots)
+        if source_roots is not None and len(source_roots) > 0
+        else ["src", "tests"]
+    )
     ruff = _ensure_table(doc, "tool", "ruff")
     _set_default(ruff, "target-version", f"py3{py_minor}")
     _set_default(ruff, "line-length", 88)
-    _set_default(ruff, "src", ["src", "tests"])
+    _set_default(ruff, "src", resolved_roots)
 
     ruff_lint = _ensure_table(doc, "tool", "ruff", "lint")
     _set_default(
@@ -303,7 +309,7 @@ def _merge_tool_linters(
 
     vulture = _ensure_table(doc, "tool", "vulture")
     _set_default(vulture, "min_confidence", 60)
-    _set_default(vulture, "paths", ["src", "tests"])
+    _set_default(vulture, "paths", resolved_roots)
     _set_default(vulture, "ignore_decorators", list(_VULTURE_IGNORE_DECORATORS))
     _set_default(vulture, "ignore_names", ["cls", "model_config", "test_*"])
 
@@ -319,6 +325,8 @@ def merge_pyproject_toml(
     with_db: bool,
     web_dir: str | None = None,
     index: PackageIndexConfig | None = None,
+    add_cli_script: bool = True,
+    source_roots: Sequence[str] | None = None,
 ) -> str:
     """Merge strict hypragent defaults into `pyproject.toml`, preserving comments."""
     doc = tomlkit.parse(raw_toml)
@@ -328,12 +336,13 @@ def merge_pyproject_toml(
         runtime_deps.append("sqlmodel>=0.0.24")
 
     # Preserve tooling-only pyproject.toml files unless runtime deps/scripts are needed.
+    wants_cli_script = profile == "cli" and add_cli_script
     existing_project = doc.get("project")
-    if isinstance(existing_project, TABLE_TYPES) or runtime_deps or profile == "cli":
+    if isinstance(existing_project, TABLE_TYPES) or runtime_deps or wants_cli_script:
         project = _ensure_table(doc, "project")
         if runtime_deps:
             _ensure_list_items(project, "dependencies", runtime_deps, by_req=True)
-        if profile == "cli":
+        if wants_cli_script:
             scripts = _ensure_table(project, "scripts")
             _set_default(scripts, project_name, f"{package_name}.cli:app")
     elif existing_project is not None:
@@ -352,6 +361,7 @@ def merge_pyproject_toml(
         profile=profile,
         with_db=with_db,
         py_minor=py_minor,
+        source_roots=source_roots,
     )
 
     hypr = _ensure_table(doc, "tool", "hypragent")

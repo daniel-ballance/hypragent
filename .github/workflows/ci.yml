@@ -25,20 +25,8 @@ jobs:
       - name: Sync environment
         run: uv sync
 
-      - name: Run Stage 1 checks and tests
-        run: |
-          uv run ruff format --check .
-          uv run ruff check .
-          uv run ty check
-          uv run deptry src
-          uv run vulture
-          uv run rumdl check .
-          uv run pytest
-          uv run hypragent vscode check
-          uv run hypragent hooks check
-          uv run hypragent hygiene
-          uv run hypragent shims
-          git diff --check
+      - name: Run Stage 1 verification gate
+        run: uv run hypragent gate
 
       - name: Validate PR commits and title
         if: github.event_name == 'pull_request'
@@ -51,4 +39,9 @@ jobs:
 
       - name: Validate push commit
         if: github.event_name == 'push'
-        run: uv run hypragent commits check --rev-range HEAD~1..HEAD
+        run: |
+          if git rev-parse --verify -q HEAD~1 >/dev/null; then
+            uv run hypragent commits check --rev-range HEAD~1..HEAD
+          else
+            uv run hypragent commits check --message "$(git log -1 --format=%B HEAD)"
+          fi

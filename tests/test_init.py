@@ -520,3 +520,131 @@ def test_long_python_project_names_pass_ruff_format_and_lint_offline(
             check=False,
         )
         assert lint.returncode == 0, lint.stdout + lint.stderr
+
+
+def test_nested_init_and_existing_git_hooks_stay_non_destructive(
+    tmp_path: Path,
+) -> None:
+    parent = tmp_path / "monorepo"
+    parent.mkdir()
+    subprocess.run(
+        ["git", "init", "-b", "main"], cwd=parent, check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Test"],
+        cwd=parent,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=parent,
+        check=True,
+        capture_output=True,
+    )
+    pre_commit = parent / ".git" / "hooks" / "pre-commit"
+    pre_commit.write_text(
+        "#!/usr/bin/env sh\necho BLOCKED >&2\nexit 1\n", encoding="utf-8"
+    )
+    pre_commit.chmod(0o755)
+
+    # 1. Nested init must NEVER mutate parent's core.hooksPath.
+    child = parent / "packages" / "child-py"
+    child_res = init_project(InitOptions(target_dir=child, verify=False))
+    assert any("parent git repository" in note for note in child_res.notes)
+    cfg = subprocess.run(
+        ["git", "config", "--local", "--get", "core.hooksPath"],
+        cwd=parent,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert cfg.returncode != 0
+    # Parent's existing pre-commit hook still blocks commits.
+    (parent / "hello.txt").write_text("hi\n", encoding="utf-8")
+    subprocess.run(["git", "add", "hello.txt"], cwd=parent, check=True)
+    commit = subprocess.run(
+        ["git", "commit", "-m", "feat: test"],
+        cwd=parent,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert commit.returncode != 0
+    assert "BLOCKED" in commit.stderr
+    # Child `hooks check` warns that hooks live inside a subdirectory.
+    hc = runner.invoke(app, ["hooks", "check", str(child), "--json"])
+    assert hc.exit_code == 0, hc.output
+    assert "parent git repo" in (json.loads(hc.stdout)["warning"] or "")
+
+    # 2. Same-root adoption with existing `.git/hooks/pre-commit` skips activation
+    #    unless `--force` is passed.
+    (parent / "pyproject.toml").write_text(
+        '[project]\nname = "mono"\nversion = "0.1.0"\nrequires-python = ">=3.12"\n',
+        encoding="utf-8",
+    )
+    dry = runner.invoke(app, ["init", str(parent), "--dry-run", "--no-verify"])
+    assert dry.exit_code == 0, dry.output
+    assert "Diff preview (pyproject.toml):" in dry.stdout
+    assert ".git/hooks/" in dry.stdout
+
+    root_res = init_project(InitOptions(target_dir=parent, verify=False))
+    assert any(".git/hooks/" in note for note in root_res.notes)
+    cfg2 = subprocess.run(
+        ["git", "config", "--local", "--get", "core.hooksPath"],
+        cwd=parent,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert cfg2.returncode != 0
+
+
+def test_brownfield_flat_layout_cli_and_lib_template_hygiene(tmp_path: Path) -> None:
+    from hypragent.steps import stage1_steps
+
+    # Brownfield flat-layout repo with `--profile cli` and no cli.py.
+    flat = tmp_path / "flat-lib"
+    (flat / "flat_lib").mkdir(parents=True)
+    (flat / "flat_lib" / "__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (flat / "tests").mkdir()
+    (flat / "tests" / "test_flat.py").write_text(
+        "from flat_lib import VALUE\ndef test_v() -> None:\n    assert VALUE == 1\n",
+        encoding="utf-8",
+    )
+    (flat / "pyproject.toml").write_text(
+        '[project]\nname = "flat-lib"\nversion = "0.1.0"\nrequires-python = ">=3.12"\n',
+        encoding="utf-8",
+    )
+    res = init_project(InitOptions(target_dir=flat, profile="cli", verify=False))
+    assert any("[project.scripts]" in note for note in res.notes)
+    parsed = tomllib.loads((flat / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "scripts" not in parsed["project"]
+    assert parsed["tool"]["ruff"]["src"] == ["flat_lib", "tests"]
+    assert parsed["tool"]["vulture"]["paths"] == ["flat_lib", "tests"]
+    deptry_step = next(
+        s
+        for s in stage1_steps(load_config(flat), project_root=flat)
+        if s.name == "deptry"
+    )
+    assert deptry_step.argv == ("uv", "run", "deptry", ".")
+
+    # Greenfield lib removes tautological Hypothesis test & delegates Makefile check.
+    fresh = tmp_path / "fresh-lib"
+    init_project(InitOptions(target_dir=fresh, profile="lib", verify=False))
+    smoke = (fresh / "tests" / "test_smoke.py").read_text(encoding="utf-8")
+    assert "importlib.metadata.version" in smoke
+    assert "test_version_tag_preserves_prefix" not in smoke
+    makefile = (fresh / "Makefile").read_text(encoding="utf-8")
+    assert "\t$(HYPRAGENT) gate\n" in makefile
+
+    # Invalid config prints concise error without raw Pydantic doc URLs.
+    bad = tmp_path / "bad-cfg"
+    bad.mkdir()
+    (bad / "pyproject.toml").write_text(
+        "[tool.hypragent]\nunknown_key = 123\n", encoding="utf-8"
+    )
+    err = runner.invoke(app, ["hygiene", str(bad)])
+    assert err.exit_code == 2
+    assert "unknown_key" in err.output
+    assert "errors.pydantic.dev" not in err.output

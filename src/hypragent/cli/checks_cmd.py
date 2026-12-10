@@ -3,17 +3,33 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.markup import escape
 from rich.table import Table
 
-from hypragent.cli.common import console, emit_check_report, err_console, fail
+from hypragent.cli.common import (
+    console,
+    emit_check_report,
+    err_console,
+    fail,
+    require_existing_dir,
+)
+
+if TYPE_CHECKING:
+    from hypragent.gate import StepOutcome
 
 
 def hygiene_cmd(
     path: Annotated[Path, typer.Argument(help="Target project directory.")] = Path("."),
+    baseline: Annotated[
+        bool,
+        typer.Option(
+            "--baseline",
+            help="Create initial `.hypragent/ratchet.json` from current legacy debt.",
+        ),
+    ] = False,
     update_ratchet: Annotated[
         bool,
         typer.Option(
@@ -29,10 +45,12 @@ def hygiene_cmd(
     from hypragent.config import load_config
     from hypragent.hygiene import check_hygiene
 
-    root = path.resolve()
+    root = require_existing_dir(path, as_json=as_json)
     try:
         config = load_config(root)
-        report = check_hygiene(root, config, update_ratchet=update_ratchet)
+        report = check_hygiene(
+            root, config, update_ratchet=update_ratchet, baseline=baseline
+        )
     except (ValueError, OSError) as exc:
         fail(str(exc), as_json=as_json)
     emit_check_report(report, as_json=as_json)
@@ -48,7 +66,7 @@ def shims_cmd(
     from hypragent.config import load_config
     from hypragent.shims import check_shims
 
-    root = path.resolve()
+    root = require_existing_dir(path, as_json=as_json)
     try:
         config = load_config(root)
         report = check_shims(root, config)
@@ -81,17 +99,16 @@ def deps_cmd(
     from hypragent.config import load_config
     from hypragent.deps import audit_dependencies
 
-    root = path.resolve()
+    root = require_existing_dir(path, as_json=as_json)
     try:
         config = load_config(root)
-        report = audit_dependencies(root, config, offline=offline)
+        report = audit_dependencies(root, config, offline=offline, strict=strict)
     except (ValueError, OSError) as exc:
         fail(str(exc), as_json=as_json)
 
-    failed = strict and bool(report.warnings)
     if as_json:
         typer.echo(report.model_dump_json(indent=2))
-        if failed:
+        if not report.ok:
             raise typer.Exit(code=1)
         return
 
@@ -112,8 +129,23 @@ def deps_cmd(
     console.print(table)
     for warning in report.warnings:
         console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
-    if failed:
+    if not report.ok:
         raise typer.Exit(code=1)
+
+
+def _print_gate_step(outcome: StepOutcome, idx: int, total: int) -> None:
+    counter = escape(f"[{idx}/{total}]")
+    if outcome.ok:
+        console.print(
+            f"[green]PASS[/green] {counter} {escape(outcome.name)} "
+            f"({outcome.duration_ms}ms)"
+        )
+        return
+    err_console.print(
+        f"[red]FAIL[/red] {counter} {escape(outcome.name)} ({escape(outcome.command)})"
+    )
+    if outcome.output:
+        err_console.print(escape(outcome.output))
 
 
 def gate_cmd(
@@ -137,10 +169,16 @@ def gate_cmd(
     from hypragent.config import load_config
     from hypragent.gate import run_stage1_gate
 
-    root = path.resolve()
+    root = require_existing_dir(path, as_json=as_json)
     try:
         config = load_config(root)
-        result = run_stage1_gate(root, config, include_sync=sync, fail_fast=fail_fast)
+        result = run_stage1_gate(
+            root,
+            config,
+            include_sync=sync,
+            fail_fast=fail_fast,
+            on_step_done=None if as_json else _print_gate_step,
+        )
     except (ValueError, OSError) as exc:
         fail(str(exc), as_json=as_json)
 
@@ -150,17 +188,19 @@ def gate_cmd(
             raise typer.Exit(code=1)
         return
 
-    for step in result.steps:
-        if step.ok:
-            console.print(f"[green]PASS[/green] {escape(step.name)}")
-        else:
-            err_console.print(
-                f"[red]FAIL[/red] {escape(step.name)} ({escape(step.command)})"
-            )
-            if step.output:
-                err_console.print(escape(step.output))
-    if not result.ok:
-        raise typer.Exit(code=1)
+    elapsed_s = result.duration_ms / 1000
+    passed = sum(1 for s in result.steps if s.ok)
+    if result.ok:
+        console.print(
+            f"[green]OK[/green] {passed}/{len(result.steps)} steps passed "
+            f"in {elapsed_s:.2f}s."
+        )
+        return
+    err_console.print(
+        f"[red]FAILED[/red] at `{escape(result.failed_step or 'unknown')}` "
+        f"({passed}/{len(result.steps)} ran & passed in {elapsed_s:.2f}s)."
+    )
+    raise typer.Exit(code=1)
 
 
 def register_slice2_commands(app: typer.Typer) -> None:

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from hypragent.config import HypragentConfig, Profile, Stack, has_typescript_stack
-from hypragent.steps import stage1_steps
-from hypragent.templates.ci import format_step_command
+from hypragent.config import Profile, Stack, has_typescript_stack
 
 
 def _future_header(future_annotations: bool) -> str:
@@ -54,13 +52,8 @@ def render_readme_md(
     profile: Profile,
     *,
     web_dir: str | None = None,
-    config: HypragentConfig | None = None,
 ) -> str:
     """Render a concise, `rumdl`-clean starter `README.md`."""
-    effective = config or HypragentConfig(
-        stacks=["python", "typescript"] if web_dir is not None else ["python"],
-        web_dir=web_dir or ".",
-    )
     run_hint = {
         "lib": (
             f'uv run python -c "import {package_name}; '
@@ -70,10 +63,6 @@ def render_readme_md(
         "api": f"uv run uvicorn {package_name}.api:app --reload",
     }[profile]
     web_sync = f"pnpm --dir {web_dir} install\n" if web_dir is not None else ""
-    verify_cmds = "\n".join(
-        format_step_command(step, hypragent_prefix="hypragent")
-        for step in stage1_steps(effective, include_sync=False)
-    )
     return (
         f"# {project_name}\n\n"
         "Bootstrapped with `hypragent` using strict, cozy Python defaults "
@@ -86,7 +75,9 @@ def render_readme_md(
         "```\n\n"
         "## Verification\n\n"
         "```bash\n"
-        f"{verify_cmds}\n"
+        "make check\n"
+        "# or run the Stage 1 gate directly:\n"
+        "hypragent gate\n"
         "```\n"
     )
 
@@ -171,24 +162,12 @@ def render_makefile(
     project_name: str,
     *,
     web_dir: str | None = None,
-    config: HypragentConfig | None = None,
 ) -> str:
-    """Render a self-documenting `Makefile` from the Stage 1 step registry."""
-    effective = config or HypragentConfig(
-        stacks=["python", "typescript"] if web_dir is not None else ["python"],
-        web_dir=web_dir or ".",
-    )
+    """Render a self-documenting `Makefile` delegating Stage 1 to `hypragent gate`."""
     pnpm_var = "PNPM ?= pnpm\n" if web_dir is not None else ""
     web_sync = f"\t$(PNPM) --dir {web_dir} install\n" if web_dir is not None else ""
     web_fmt = f"\t$(PNPM) --dir {web_dir} run fmt\n" if web_dir is not None else ""
     web_test = f"\t$(PNPM) --dir {web_dir} test\n" if web_dir is not None else ""
-    check_lines = "\n".join(
-        f"\t{format_step_command(step, hypragent_prefix='$(HYPRAGENT)')}"
-        for step in stage1_steps(effective, include_sync=False)
-    )
-    check_lines = check_lines.replace("\tuv ", "\t$(UV) ").replace(
-        "\tpnpm ", "\t$(PNPM) "
-    )
     return (
         "SHELL := /usr/bin/env bash\n"
         ".DEFAULT_GOAL := help\n\n"
@@ -225,7 +204,7 @@ def render_makefile(
         "\t$(HYPRAGENT) commits check --range "
         '$(if $(COMMIT_BASE),--base "$(COMMIT_BASE)")\n\n'
         "check: ## Run full Stage 1 verification gate\n"
-        f"{check_lines}\n"
+        "\t$(HYPRAGENT) gate\n"
     )
 
 
@@ -396,16 +375,10 @@ def render_smoke_test(
     return (
         f"{future}"
         "import importlib.metadata\n\n"
-        "from hypothesis import given\n"
-        "from hypothesis import strategies as st\n\n"
         f"{_ruff_from_import(package_name, '__version__')}\n\n"
         "def test_package_version_matches_installed_metadata() -> None:\n"
         f"{meta_call}"
-        "    assert __version__ == expected\n\n\n"
-        "@given(suffix=st.text(max_size=24))\n"
-        "def test_version_tag_preserves_prefix(suffix: str) -> None:\n"
-        '    tagged = f"{__version__}:{suffix}"\n'
-        "    assert tagged.startswith(__version__)\n"
+        "    assert __version__ == expected\n"
     )
 
 

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from hypragent.config import HypragentConfig, Profile, WebFramework
-from hypragent.steps import stage1_steps
-from hypragent.templates.ci import format_step_command
+from hypragent.config import Profile, WebFramework
 from hypragent.ts_merge import unscoped_bin_name
 
 
@@ -441,13 +439,8 @@ def render_ts_readme_md(
     *,
     profile: Profile = "lib",
     framework: WebFramework | None = None,
-    config: HypragentConfig | None = None,
 ) -> str:
     """Render a concise, 80-col wrapped starter `README.md` for TypeScript repos."""
-    effective = config or HypragentConfig(
-        stacks=["typescript"],
-        web_framework=framework,
-    )
     if framework is not None:
         stack_label = (
             "React + TypeScript" if framework == "react" else "Svelte 5 + TypeScript"
@@ -463,10 +456,6 @@ def render_ts_readme_md(
         stack_label = "TypeScript"
         run_hint = "pnpm test"
 
-    verify_cmds = "\n".join(
-        format_step_command(step, hypragent_prefix="hypragent")
-        for step in stage1_steps(effective, include_sync=False)
-    )
     return (
         f"# {project_name}\n\n"
         f"Bootstrapped with `hypragent` using strict {stack_label} defaults in\n"
@@ -478,7 +467,9 @@ def render_ts_readme_md(
         "```\n\n"
         "## Verification\n\n"
         "```bash\n"
-        f"{verify_cmds}\n"
+        "make check\n"
+        "# or run the Stage 1 gate directly:\n"
+        "hypragent gate\n"
         "```\n"
     )
 
@@ -563,18 +554,8 @@ def render_ts_agents_md(
     )
 
 
-def render_ts_makefile(
-    project_name: str,
-    *,
-    config: HypragentConfig | None = None,
-) -> str:
+def render_ts_makefile(project_name: str) -> str:
     """Render a self-documenting `Makefile` for standalone TypeScript repos."""
-    effective = config or HypragentConfig(stacks=["typescript"])
-    check_lines = "\n".join(
-        f"\t{format_step_command(step, hypragent_prefix='$(HYPRAGENT)')}"
-        for step in stage1_steps(effective, include_sync=False)
-    )
-    check_lines = check_lines.replace("\tpnpm ", "\t$(PNPM) ")
     return (
         "SHELL := /usr/bin/env bash\n"
         ".DEFAULT_GOAL := help\n\n"
@@ -606,5 +587,5 @@ def render_ts_makefile(
         "\t$(HYPRAGENT) commits check --range "
         '$(if $(COMMIT_BASE),--base "$(COMMIT_BASE)")\n\n'
         "check: ## Run full Stage 1 verification gate\n"
-        f"{check_lines}\n"
+        "\t$(HYPRAGENT) gate\n"
     )

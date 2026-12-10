@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from rich.markup import escape
 
-from hypragent.cli.common import console, err_console, fail
+from hypragent.cli.common import (
+    console,
+    err_console,
+    fail,
+    require_existing_dir,
+)
 
 if TYPE_CHECKING:
     from hypragent.commits import CleanupMode, CommitCheckResult
@@ -141,7 +146,7 @@ def commits_check(
         resolve_git_comment_prefix,
     )
 
-    root = path.resolve()
+    root = require_existing_dir(path, as_json=as_json)
     modes = sum(
         [
             file is not None,
@@ -204,7 +209,7 @@ def commits_prepare(
     from hypragent.git_commits import prepare_commit_msg_file
 
     _ = sha
-    root = path.resolve()
+    root = require_existing_dir(path, as_json=False)
     try:
         config = load_config(root)
         prepare_commit_msg_file(msg_file, root, config.commits, source=source)

@@ -14,8 +14,5 @@ fi
 if command -v hypragent >/dev/null 2>&1; then
   exec hypragent commits prepare --path "$repo_root" "$1" "${2:-}" "${3:-}"
 fi
-if command -v uvx >/dev/null 2>&1; then
-  exec uvx --quiet hypragent commits prepare --path "$repo_root" "$1" "${2:-}" "${3:-}"
-fi
-  echo 'hypragent warning: hypragent not found; skipping prepare-commit-msg (install via `uv tool install hypragent`).' >&2
+  echo 'hypragent warning: hypragent not found on PATH; skipping prepare-commit-msg (install via `uv tool install git+https://github.com/daniel-ballance/hypragent.git`).' >&2
   exit 0

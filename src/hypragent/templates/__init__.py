@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from hypragent.templates.ci import (
-    format_step_command,
     render_ci_workflow,
     render_ts_ci_workflow,
 )
@@ -43,7 +42,6 @@ from hypragent.templates.typescript import (
 )
 
 __all__ = [
-    "format_step_command",
     "render_agents_md",
     "render_api_module",
     "render_ci_workflow",

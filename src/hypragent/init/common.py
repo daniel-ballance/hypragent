@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,6 +60,7 @@ class FileAction(BaseModel):
 
     path: str
     kind: ActionKind
+    diff: str | None = None
 
 
 class InitResult(BaseModel):
@@ -86,6 +88,31 @@ class PlannedWrite:
     content: str | None
     kind: ActionKind
     executable: bool = False
+    diff: str | None = None
+
+
+def render_unified_diff(
+    display_path: str,
+    old_text: str,
+    new_text: str,
+    *,
+    max_lines: int = 40,
+) -> str:
+    """Return a concise unified diff for `--dry-run` update previews."""
+    lines = list(
+        difflib.unified_diff(
+            old_text.splitlines(),
+            new_text.splitlines(),
+            fromfile=f"a/{display_path}",
+            tofile=f"b/{display_path}",
+            lineterm="",
+            n=2,
+        )
+    )
+    if len(lines) > max_lines:
+        omitted = len(lines) - max_lines
+        lines = [*lines[:max_lines], f"... ({omitted} more diff line(s) omitted)"]
+    return "\n".join(lines)
 
 
 def run_cmd(argv: list[str], cwd: Path) -> None:
@@ -143,11 +170,15 @@ def plan_seed_file(
     exists = target.is_file()
     if exists and not overwrite:
         return PlannedWrite(target, display, None, "skipped_existing")
-    if exists and target.read_text(encoding="utf-8") == content:
+    existing_text = target.read_text(encoding="utf-8") if exists else ""
+    if exists and existing_text == content:
         return PlannedWrite(target, display, None, "unchanged")
     if dry_run:
         kind: ActionKind = "would_update" if exists else "would_create"
-        return PlannedWrite(target, display, None, kind, executable=executable)
+        diff = render_unified_diff(display, existing_text, content) if exists else None
+        return PlannedWrite(
+            target, display, None, kind, executable=executable, diff=diff
+        )
     kind = "updated" if exists else "created"
     return PlannedWrite(target, display, content, kind, executable=executable)
 
@@ -161,11 +192,17 @@ def plan_merged_file(
 ) -> PlannedWrite:
     """Compute a planned write for a merged manifest file without touching disk."""
     exists = target.is_file()
-    if exists and target.read_text(encoding="utf-8") == merged_content:
+    existing_text = target.read_text(encoding="utf-8") if exists else ""
+    if exists and existing_text == merged_content:
         return PlannedWrite(target, display_path, None, "unchanged")
     if dry_run:
         kind: ActionKind = "would_update" if exists else "would_create"
-        return PlannedWrite(target, display_path, None, kind)
+        diff = (
+            render_unified_diff(display_path, existing_text, merged_content)
+            if exists
+            else None
+        )
+        return PlannedWrite(target, display_path, None, kind, diff=diff)
     kind = "updated" if exists else "created"
     return PlannedWrite(target, display_path, merged_content, kind)
 
@@ -176,8 +213,30 @@ def apply_planned_writes(writes: list[PlannedWrite]) -> list[FileAction]:
     for item in writes:
         if item.content is not None:
             atomic_write_text(item.target, item.content, executable=item.executable)
-        actions.append(FileAction(path=item.display_path, kind=item.kind))
+        actions.append(
+            FileAction(path=item.display_path, kind=item.kind, diff=item.diff)
+        )
     return actions
+
+
+def preview_plan_action(
+    root: Path,
+    rel_path: str,
+    status: str,
+    new_content: str,
+    *,
+    dry_run: bool,
+) -> FileAction:
+    """Build a `FileAction` from a sync plan, attaching unified diff on dry-run."""
+    kind = plan_status_to_action(status, dry_run=dry_run)
+    diff: str | None = None
+    if dry_run and kind == "would_update":
+        target = root / rel_path
+        if target.is_file():
+            diff = render_unified_diff(
+                rel_path, target.read_text(encoding="utf-8"), new_content
+            )
+    return FileAction(path=rel_path, kind=kind, diff=diff)
 
 
 def plan_status_to_action(status: str, *, dry_run: bool) -> ActionKind:

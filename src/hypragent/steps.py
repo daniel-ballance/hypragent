@@ -51,6 +51,12 @@ def _ts_steps(
     return steps
 
 
+def _deptry_target(project_root: Path | None) -> str:
+    if project_root is None or (project_root / "src").is_dir():
+        return "src"
+    return "."
+
+
 def stage1_steps(
     config: HypragentConfig,
     *,
@@ -75,7 +81,10 @@ def stage1_steps(
                 ),
                 GateStep("ruff check", ("uv", "run", "ruff", "check", ".")),
                 GateStep("ty check", ("uv", "run", "ty", "check")),
-                GateStep("deptry", ("uv", "run", "deptry", "src")),
+                GateStep(
+                    "deptry",
+                    ("uv", "run", "deptry", _deptry_target(project_root)),
+                ),
                 GateStep("vulture", ("uv", "run", "vulture")),
                 GateStep("rumdl check", ("uv", "run", "rumdl", "check", ".")),
                 GateStep("pytest", ("uv", "run", "pytest")),
@@ -113,4 +122,8 @@ def stage1_steps(
         steps.append(GateStep("shims", ("hypragent", "shims")))
 
     steps.append(GateStep("git diff --check", ("git", "diff", "--check")))
+
+    if config.gate.skip:
+        skipped = {name.strip().lower() for name in config.gate.skip}
+        steps = [step for step in steps if step.name.lower() not in skipped]
     return steps

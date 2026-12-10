@@ -8,7 +8,13 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
-from hypragent.cli.common import console, emit_json, err_console, fail
+from hypragent.cli.common import (
+    console,
+    emit_json,
+    err_console,
+    fail,
+    require_existing_dir,
+)
 
 hooks_app = typer.Typer(
     help="Keep `.githooks/` wrappers in strict parity with `hypragent`.",
@@ -34,7 +40,10 @@ def hooks_sync(
         bool,
         typer.Option(
             "--force",
-            help="Replace existing unmanaged `.githooks/` scripts.",
+            help=(
+                "Replace unmanaged `.githooks/` scripts and override existing "
+                "`.git/hooks/`."
+            ),
         ),
     ] = False,
     as_json: Annotated[
@@ -45,7 +54,7 @@ def hooks_sync(
     from hypragent.config import load_config
     from hypragent.hooks import sync_hooks
 
-    root = path.resolve()
+    root = require_existing_dir(path, as_json=as_json)
     try:
         config = load_config(root)
         sync_result = sync_hooks(
@@ -102,7 +111,7 @@ def hooks_check(
     from hypragent.diagnostics import Diagnostic
     from hypragent.hooks import check_hooks, hook_activation_warning
 
-    root = path.resolve()
+    root = require_existing_dir(path, as_json=as_json)
     try:
         config = load_config(root)
         issues = check_hooks(root, config)

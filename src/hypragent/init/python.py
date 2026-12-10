@@ -12,6 +12,7 @@ from hypragent.config import (
     PackageIndexConfig,
     Stack,
     WebFramework,
+    detect_python_source_dirs,
     has_typescript_stack,
     load_config,
     parse_pyproject_config,
@@ -26,7 +27,7 @@ from hypragent.init.common import (
     hook_conflict_notes,
     plan_merged_file,
     plan_seed_file,
-    plan_status_to_action,
+    preview_plan_action,
     run_cmd,
     run_init_verification,
     should_seed_ci,
@@ -196,7 +197,7 @@ def _plan_python_seeds(
         plan_seed_file(
             root,
             "Makefile",
-            render_makefile(project_name, web_dir=web_dir, config=config),
+            render_makefile(project_name, web_dir=web_dir),
             dry_run=options.dry_run,
         ),
         plan_seed_file(
@@ -215,7 +216,6 @@ def _plan_python_seeds(
                 package_name,
                 options.profile,
                 web_dir=web_dir,
-                config=config,
             ),
             dry_run=options.dry_run,
         ),
@@ -298,10 +298,22 @@ def _prepare_pyproject_plan(
     web_dir: str | None,
     effective_index: PackageIndexConfig | None,
     greenfield: bool,
-) -> tuple[PlannedWrite, HypragentConfig, int, bool]:
+) -> tuple[PlannedWrite, HypragentConfig, int, bool, str | None]:
     pyproject_path = root / "pyproject.toml"
     if not greenfield:
         existing_toml = pyproject_path.read_text(encoding="utf-8")
+        source_roots = detect_python_source_dirs(root, include_tests=True) or [
+            "src",
+            "tests",
+        ]
+        has_cli = (root / "src" / package_name / "cli.py").is_file() or (
+            root / package_name / "cli.py"
+        ).is_file()
+        cli_note = (
+            "Skipped adding `[project.scripts]` because no `cli.py` module was found."
+            if options.profile == "cli" and not has_cli
+            else None
+        )
         merged_toml = merge_pyproject_toml(
             existing_toml,
             project_name=project_name,
@@ -312,6 +324,8 @@ def _prepare_pyproject_plan(
             with_db=options.with_db,
             web_dir=web_dir,
             index=effective_index,
+            add_cli_script=has_cli,
+            source_roots=source_roots,
         )
         return (
             plan_merged_file(
@@ -323,6 +337,7 @@ def _prepare_pyproject_plan(
             parse_pyproject_config(merged_toml, str(pyproject_path)),
             infer_python_minor(merged_toml),
             has_configured_uv_index(merged_toml),
+            cli_note,
         )
 
     preview_cfg = HypragentConfig(
@@ -337,6 +352,7 @@ def _prepare_pyproject_plan(
             preview_cfg,
             14,
             effective_index is not None,
+            None,
         )
 
     plan_vscode_sync(root, preview_cfg)
@@ -357,12 +373,15 @@ def _prepare_pyproject_plan(
         with_db=options.with_db,
         web_dir=web_dir,
         index=effective_index,
+        add_cli_script=True,
+        source_roots=["src", "tests"],
     )
     return (
         PlannedWrite(pyproject_path, "pyproject.toml", merged_toml, "created"),
         parse_pyproject_config(merged_toml, str(pyproject_path)),
         infer_python_minor(merged_toml),
         has_configured_uv_index(merged_toml),
+        None,
     )
 
 
@@ -372,8 +391,7 @@ def _apply_parity_and_notes(
     *,
     writes: list[PlannedWrite],
     dry_run: bool,
-    ci_note: str | None,
-    stale_makefile_note: str | None,
+    extra_notes: list[str],
 ) -> tuple[list[FileAction], list[str]]:
     vscode_plans = plan_vscode_sync(root, config)
     hook_plans = plan_hooks_sync(root, config)
@@ -386,31 +404,24 @@ def _apply_parity_and_notes(
         skip_if_multi_worktree=True,
     )
     actions.extend(
-        FileAction(
-            path=plan.path,
-            kind=plan_status_to_action(plan.status, dry_run=dry_run),
-        )
+        preview_plan_action(root, plan.path, plan.status, plan.content, dry_run=dry_run)
         for plan in hook_sync.plans
     )
     vscode_applied = (
         vscode_plans if dry_run else sync_vscode(root, config, dry_run=False)
     )
     actions.extend(
-        FileAction(
-            path=plan.path,
-            kind=plan_status_to_action(plan.status, dry_run=dry_run),
-        )
+        preview_plan_action(root, plan.path, plan.status, plan.content, dry_run=dry_run)
         for plan in vscode_applied
     )
     notes = [
-        *([] if ci_note is None else [ci_note]),
+        *extra_notes,
         *hook_conflict_notes(hook_plans),
         *(
             []
             if hook_sync.activation.message is None
             else [hook_sync.activation.message]
         ),
-        *([] if stale_makefile_note is None else [stale_makefile_note]),
     ]
     return actions, notes
 
@@ -460,16 +471,18 @@ def init_python_repo(options: InitOptions) -> InitResult:
             path_prefix=f"{web_dir}/",
         )
 
-    pyproject_write, config, py_minor, has_custom_index = _prepare_pyproject_plan(
-        root,
-        project_name=project_name,
-        package_name=package_name,
-        options=options,
-        effective_stacks=effective_stacks,
-        detected_web_fw=detected_web_fw,
-        web_dir=web_dir,
-        effective_index=effective_index,
-        greenfield=greenfield,
+    pyproject_write, config, py_minor, has_custom_index, cli_note = (
+        _prepare_pyproject_plan(
+            root,
+            project_name=project_name,
+            package_name=package_name,
+            options=options,
+            effective_stacks=effective_stacks,
+            detected_web_fw=detected_web_fw,
+            web_dir=web_dir,
+            effective_index=effective_index,
+            greenfield=greenfield,
+        )
     )
     seed_ci, ci_note = should_seed_ci(
         root, options.with_ci, has_custom_index=has_custom_index
@@ -502,13 +515,13 @@ def init_python_repo(options: InitOptions) -> InitResult:
         )
         else None
     )
+    extra_notes = [note for note in (ci_note, cli_note, stale_note) if note is not None]
     actions, notes = _apply_parity_and_notes(
         root,
         config,
         writes=writes,
         dry_run=options.dry_run,
-        ci_note=ci_note,
-        stale_makefile_note=stale_note,
+        extra_notes=extra_notes,
     )
     ok, verified, verify_steps, failed_step, verify_error = run_init_verification(
         root, config, enabled=options.verify, dry_run=options.dry_run

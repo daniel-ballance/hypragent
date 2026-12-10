@@ -15,6 +15,26 @@ Stack = Literal["python", "rust-pyo3", "typescript", "typescript-web"]
 WebFramework = Literal["react", "svelte"]
 Profile = Literal["lib", "cli", "api"]
 
+IGNORED_SCAN_DIRS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "dist",
+        "build",
+        "target",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".rumdl_cache",
+        ".vite",
+        ".mypy_cache",
+        ".hypragent",
+    }
+)
+_CODE_SUFFIXES = (".py", ".ts", ".tsx", ".svelte")
+
 
 def has_typescript_stack(stacks: Sequence[Stack]) -> bool:
     """Return True if TypeScript (pure or web) is enabled in `stacks`."""
@@ -55,6 +75,15 @@ def default_commit_types() -> list[str]:
         "style",
         "revert",
     ]
+
+
+def _format_validation_error(label: str, exc: ValidationError) -> str:
+    lines = [f"Invalid configuration in {label}:"]
+    for err in exc.errors():
+        loc = ".".join(str(part) for part in err.get("loc", ())) or "<root>"
+        msg = err.get("msg", "invalid value")
+        lines.append(f"  - {loc}: {msg}")
+    return "\n".join(lines)
 
 
 class VSCodeConfig(BaseModel):
@@ -189,6 +218,14 @@ class ShimsConfig(BaseModel):
     require_tag_on_setattr: bool = True
 
 
+class GateConfig(BaseModel):
+    """Stage 1 gate customization under `[tool.hypragent.gate]`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    skip: list[str] = Field(default_factory=list)
+
+
 class HypragentConfig(BaseModel):
     """Top-level `hypragent` config loaded from `pyproject.toml` or `package.json`."""
 
@@ -197,6 +234,7 @@ class HypragentConfig(BaseModel):
     stacks: list[Stack] = Field(default_factory=default_stacks)
     web_framework: WebFramework | None = None
     web_dir: str = "."
+    source_dirs: list[str] = Field(default_factory=list)
     ratchet_file: str = ".hypragent/ratchet.json"
     index: PackageIndexConfig | None = None
     vscode: VSCodeConfig = Field(default_factory=VSCodeConfig)
@@ -204,6 +242,7 @@ class HypragentConfig(BaseModel):
     caps: CapsConfig = Field(default_factory=CapsConfig)
     boundaries: BoundariesConfig = Field(default_factory=BoundariesConfig)
     shims: ShimsConfig = Field(default_factory=ShimsConfig)
+    gate: GateConfig = Field(default_factory=GateConfig)
 
     @field_validator("stacks")
     @classmethod
@@ -230,6 +269,21 @@ class HypragentConfig(BaseModel):
         normalized = path.as_posix().lstrip("./")
         return normalized or "."
 
+    @field_validator("source_dirs")
+    @classmethod
+    def _validate_source_dirs(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            path = Path(item.strip())
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError(
+                    f"`source_dirs` entry must stay inside repository: {item!r}."
+                )
+            norm = path.as_posix().lstrip("./")
+            if norm and norm not in cleaned:
+                cleaned.append(norm)
+        return cleaned
+
 
 def _load_package_json_config(package_json: Path) -> HypragentConfig:
     loaded = read_json_object(package_json)
@@ -247,7 +301,7 @@ def _load_package_json_config(package_json: Path) -> HypragentConfig:
     try:
         return HypragentConfig.model_validate(merged)
     except ValidationError as exc:
-        raise ValueError(f'Invalid `"hypragent"` in {package_json}:\n{exc}') from exc
+        raise ValueError(_format_validation_error(str(package_json), exc)) from exc
 
 
 def parse_pyproject_config(raw_toml: str, label: str) -> HypragentConfig:
@@ -268,7 +322,25 @@ def parse_pyproject_config(raw_toml: str, label: str) -> HypragentConfig:
     try:
         return HypragentConfig.model_validate(raw_config)
     except ValidationError as exc:
-        raise ValueError(f"Invalid [tool.hypragent] in {label}:\n{exc}") from exc
+        raise ValueError(
+            _format_validation_error(f"[tool.hypragent] in {label}", exc)
+        ) from exc
+
+
+def _inspect_pyproject(pyproject_path: Path) -> tuple[bool, bool, str]:
+    """Return `(has_hypragent_section, has_project_table, raw_text)`."""
+    try:
+        raw_toml = pyproject_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"Failed to read {pyproject_path}: {exc}") from exc
+    try:
+        parsed = tomllib.loads(raw_toml)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"Failed to read {pyproject_path}: {exc}") from exc
+    tool_section = parsed.get("tool")
+    has_hypr = isinstance(tool_section, dict) and "hypragent" in tool_section
+    has_project = isinstance(parsed.get("project"), dict)
+    return has_hypr, has_project, raw_toml
 
 
 def resolve_project_root(start: Path) -> Path:
@@ -292,7 +364,7 @@ def load_config(
     *,
     prefer_package_json: bool = False,
 ) -> HypragentConfig:
-    """Load `hypragent` config from `pyproject.toml`, or `package.json` if TS-only."""
+    """Load `hypragent` config from `pyproject.toml` or `package.json`."""
     root = project_root.resolve()
     pyproject_path = root / "pyproject.toml"
     package_json = root / "package.json"
@@ -301,18 +373,135 @@ def load_config(
         return _load_package_json_config(package_json)
 
     if pyproject_path.is_file():
-        try:
-            raw_toml = pyproject_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise ValueError(f"Failed to read {pyproject_path}: {exc}") from exc
+        has_hypr, has_project, raw_toml = _inspect_pyproject(pyproject_path)
+        if has_hypr:
+            return parse_pyproject_config(raw_toml, str(pyproject_path))
+        if package_json.is_file():
+            pkg_data = read_json_object(package_json)
+            if "hypragent" in pkg_data or not has_project:
+                return _load_package_json_config(package_json)
         return parse_pyproject_config(raw_toml, str(pyproject_path))
 
     if package_json.is_file():
         return _load_package_json_config(package_json)
 
-    # Walk upward if invoked inside a nested subdirectory (e.g. `src/`).
     discovered = resolve_project_root(root)
     if discovered != root:
         return load_config(discovered, prefer_package_json=prefer_package_json)
 
     return HypragentConfig()
+
+
+def detect_python_source_dirs(
+    project_root: Path, *, include_tests: bool = True
+) -> list[str]:
+    """Detect Python source directories (`src/` or flat-layout package dirs)."""
+    root = project_root.resolve()
+    dirs: list[str] = []
+    if (root / "src").is_dir():
+        dirs.append("src")
+    elif root.is_dir():
+        dirs.extend(
+            child.name
+            for child in sorted(root.iterdir())
+            if child.is_dir()
+            and not child.name.startswith(".")
+            and child.name not in IGNORED_SCAN_DIRS
+            and child.name != "tests"
+            and (child / "__init__.py").is_file()
+        )
+    if include_tests and (root / "tests").is_dir():
+        dirs.append("tests")
+    return dirs
+
+
+def _iter_dir_code_files(
+    root: Path, base: Path, suffixes: tuple[str, ...]
+) -> list[Path]:
+    if not base.is_dir():
+        return []
+    found: list[Path] = []
+    for path in sorted(base.rglob("*")):
+        rel_parts = path.relative_to(root).parts
+        if any(part in IGNORED_SCAN_DIRS for part in rel_parts):
+            continue
+        if path.is_file() and path.suffix in suffixes:
+            found.append(path)
+    return found
+
+
+def _auto_detect_scan_targets(
+    root: Path, config: HypragentConfig, *, include_tests: bool
+) -> tuple[list[Path], list[Path]]:
+    scan_dirs: list[Path] = []
+    extra_files: list[Path] = []
+    if "python" in config.stacks:
+        py_dirs = detect_python_source_dirs(root, include_tests=include_tests)
+        if py_dirs:
+            scan_dirs.extend(root / rel for rel in py_dirs)
+        elif root.is_dir():
+            extra_files.extend(
+                p
+                for p in sorted(root.iterdir())
+                if p.is_file()
+                and p.suffix == ".py"
+                and (include_tests or not p.name.startswith("test_"))
+            )
+    if has_typescript_stack(config.stacks):
+        ts_base = root if config.web_dir == "." else root / config.web_dir
+        if (ts_base / "src").is_dir():
+            scan_dirs.append(ts_base / "src")
+        else:
+            ts_dirs = [
+                ts_base / name
+                for name in ("lib", "app", "packages")
+                if (ts_base / name).is_dir()
+            ]
+            if ts_dirs:
+                scan_dirs.extend(ts_dirs)
+            elif ts_base.is_dir():
+                extra_files.extend(
+                    p
+                    for p in sorted(ts_base.iterdir())
+                    if p.is_file() and p.suffix in (".ts", ".tsx", ".svelte")
+                )
+        if include_tests and (ts_base / "tests").is_dir():
+            scan_dirs.append(ts_base / "tests")
+    return scan_dirs, extra_files
+
+
+def discover_source_files(
+    project_root: Path,
+    config: HypragentConfig,
+    *,
+    include_tests: bool = False,
+) -> list[Path]:
+    """Discover source (and optionally test) files honoring `source_dirs` & layout."""
+    root = project_root.resolve()
+    if config.source_dirs:
+        scan_dirs = [root if rel == "." else root / rel for rel in config.source_dirs]
+        if (
+            include_tests
+            and (root / "tests").is_dir()
+            and root not in scan_dirs
+            and (root / "tests") not in scan_dirs
+        ):
+            scan_dirs.append(root / "tests")
+        extra_files: list[Path] = []
+    else:
+        scan_dirs, extra_files = _auto_detect_scan_targets(
+            root, config, include_tests=include_tests
+        )
+
+    seen: set[Path] = set()
+    files: list[Path] = []
+    for directory in scan_dirs:
+        for path in _iter_dir_code_files(root, directory, _CODE_SUFFIXES):
+            if path not in seen:
+                seen.add(path)
+                files.append(path)
+    for path in extra_files:
+        if path not in seen:
+            seen.add(path)
+            files.append(path)
+    return files

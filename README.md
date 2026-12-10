@@ -2,36 +2,42 @@
 
 A practical engineering doctrine and deterministic CLI toolkit for high-signal **agentic software development**.
 
+## Quickstart
+
+Install `hypragent` as a standalone CLI tool with `uv`:
+
+```bash
+uv tool install git+https://github.com/daniel-ballance/hypragent.git
+# Or from a local checkout:
+uv tool install .
+```
+
+Bootstrap a new repo, preview adoption on an existing repo, or run the Stage 1 gate:
+
+```bash
+# Bootstrap Python (lib, cli, or api) or standalone TypeScript (with optional React / Svelte)
+hypragent init my-lib
+hypragent init my-cli --profile cli
+hypragent init my-ts-lib --stack typescript
+hypragent init my-app --profile api --with typescript --web-framework svelte
+
+# Preview brownfield adoption safely with unified diffs (no files modified)
+hypragent init . --dry-run
+
+# Baseline legacy size/complexity debt once, then run the full Stage 1 gate
+hypragent hygiene --baseline
+hypragent gate
+```
+
+Implemented commands: `init`, `vscode (sync|check)`, `hooks (sync|check)`, `commits (check|prepare)`, `hygiene` (`--baseline` / `--update-ratchet`), `shims`, `deps` (`--offline` / `--strict`), `gate`, and `version`. All check commands support `--json`.
+
+Configure per-project stacks, caps, boundaries, commit policy, custom `source_dirs`, or skipped gate steps (`[tool.hypragent.gate] skip = [...]`) in `pyproject.toml` or `package.json["hypragent"]`.
+
 ## Thesis
 
 Coding agents amplify whatever structure is already in a repository—and their reliability scales directly with the **deterministic signal** you give them.
 
 Without clear boundaries and strict feedback loops, agents are entropy multipliers: they append to god-files, invent duplicate libraries, hack around upstream bugs inline, write bloated mock tests to declare victory, and leave dead code behind. With strict static checks, cozy standardized toolsets, isolated shims, high-signal tests, targeted proofs, and live validation, agents get fast, unambiguous signal—and become force multipliers.
-
-## Quickstart
-
-Install or run directly with `uv`:
-
-```bash
-# Bootstrap a Python project (lib, cli, or api)
-uv run hypragent init my-lib
-uv run hypragent init my-cli --profile cli
-uv run hypragent init my-api --profile api
-
-# Bootstrap a standalone TypeScript project (pure TS, or add React / Svelte)
-uv run hypragent init my-ts-lib --stack typescript
-uv run hypragent init my-ts-cli --stack typescript --profile cli
-uv run hypragent init my-ts-api --stack typescript --profile api
-uv run hypragent init my-web --stack typescript --web-framework svelte
-
-# Bootstrap a full-stack Python API + companion TypeScript package (web/)
-uv run hypragent init my-app --profile api --with typescript --web-framework svelte
-
-# Adopt an existing Python or TypeScript repo (auto-detects manifest, safe --dry-run)
-uv run hypragent init . --dry-run
-```
-
-Implemented commands: `init`, `vscode (sync|check)`, `hooks (sync|check)`, `commits (check|prepare)`, `hygiene`, `shims`, `deps`, `gate`, and `version`. All check commands support `--json`.
 
 ## Scope
 
@@ -41,7 +47,7 @@ Language-agnostic principles come first, paired with language-specific golden st
 
 - **Doctrine**
   - [Philosophy](docs/philosophy.md) — Boring code, deterministic signal, KISS/DRY/YAGNI, "add by subtracting", and cozy defaults (the Rule of Two).
-- **Practices**
+- **Practices** *(Stage 0–1 enforced by CLI; Stage 2–4 currently engineering guidance / planned automation)*
   - [Architecture & Hygiene](docs/practices/architecture-and-hygiene.md) — Strict static configs, anti-monolith boundaries, dead code removal, encapsulation, and downward-only debt ratchets.
   - [Testing](docs/practices/testing.md) — Signal over volume; antimicrobial to test bloat, source-scraping, and flakiness.
   - [Dependencies & Shims](docs/practices/dependencies-and-shims.md) — Running the latest compatible releases and isolating workarounds so they can be retired cleanly.

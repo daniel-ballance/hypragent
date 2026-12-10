@@ -54,3 +54,14 @@ def test_cli_help_invocation_keeps_heavy_dependencies_lazy() -> None:
     loaded = _loaded_modules(code)
     eager = [mod for mod in _FORBIDDEN_ON_CLI_HELP if mod in loaded]
     assert eager == [], f"CLI --help eagerly loaded heavy modules: {eager}"
+
+
+def test_init_help_renders_index_option_without_stripped_brackets() -> None:
+    from typer.testing import CliRunner
+
+    from hypragent.cli import app
+
+    res = CliRunner().invoke(app, ["init", "--help"])
+    assert res.exit_code == 0
+    assert "tool.uv.index" in res.stdout
+    assert "[]" not in res.stdout

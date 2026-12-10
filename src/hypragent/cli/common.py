@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 import typer
@@ -28,6 +29,16 @@ def fail(message: str, *, as_json: bool = False, code: int = 2) -> NoReturn:
     else:
         err_console.print(f"[red]Error:[/red] {escape(message)}")
     raise typer.Exit(code=code)
+
+
+def require_existing_dir(path: Path, *, as_json: bool) -> Path:
+    """Validate that `path` exists and is a directory, failing with exit 2 otherwise."""
+    resolved = path.resolve()
+    if not resolved.exists():
+        fail(f"Target directory does not exist: {path}", as_json=as_json)
+    if not resolved.is_dir():
+        fail(f"Target path is not a directory: {path}", as_json=as_json)
+    return resolved
 
 
 def emit_check_report(report: CheckReport, *, as_json: bool) -> None:

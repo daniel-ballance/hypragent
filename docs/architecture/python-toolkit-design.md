@@ -19,11 +19,11 @@ Each subcommand maps cleanly to one practice and plugs into the 5-stage [Deliver
 | `hypragent init` | Bootstrap | **Implemented** | Plan-then-apply bootstrapper for greenfield Python (`uv init --lib`) or TypeScript (`--stack typescript`, `--profile lib\|cli\|api`, optional `--web-framework react\|svelte`), full-stack Python + TypeScript (`--with typescript`, `--web-dir`), or brownfield repos with JSONC-tolerant merges, `.vscode/` parity, managed hooks, `Makefile`, lean `AGENTS.md`, and unified Stage 1 verification. |
 | `hypragent vscode` | Stage 1 | **Implemented** | `sync` generates/updates `.vscode/{settings,extensions}.json`; `check` fails CI/gates if editor settings drifted from `pyproject.toml` or `package.json`. Honors `vscode.sync = false`. |
 | `hypragent commits` | Stage 1 | **Implemented** | Canonical Conventional Commits 1.0.0 + policy validator (`[tool.hypragent.commits]` or `package.json["hypragent"]["commits"]`: `check --file/--message/--range/--rev-range`, `prepare` for `git revert`/`Reapply` rewrites). |
-| `hypragent hooks` | Stage 1 | **Implemented** | `sync` writes thin `.githooks/{commit-msg,prepare-commit-msg}` wrappers (protecting unmanaged custom hooks unless `--force`) and activates `core.hooksPath` safely across worktrees; `check` detects hook drift and inactive hooks. |
-| `hypragent hygiene` | Stage 1 | **Implemented** | Downward-only ratchets (`file_loc`, `svelte_file_loc`, `test_file_loc`, `function_loc`, `nesting`, `private_imports` with `--update-ratchet`), `forbid_imports` architectural boundaries, and test-hygiene bans (source-scraping & cross-test imports). |
-| `hypragent shims` | Stage 0 / 1 | **Implemented** | Live index of `SHIM(<pkg>):` tags across Python and TypeScript `src/`; validates `Remove when:` notes, `_shims/` quarantine, and tagged `object.__setattr__` escape hatches. |
-| `hypragent deps` | Stage 0 | **Implemented** | Parses `uv.lock` and `pnpm-lock.yaml`, joins locked packages against active `SHIM(<pkg>):` tags, and queries PyPI/npm latest GA releases (`--offline` for deterministic local/CI inspection, `--strict` to fail when outdated packages hold active shims). |
-| `hypragent gate` | Stage 1 | **Implemented** | Unified Stage 1 runner executing the per-stack step registry (`ruff`, `ty`, `deptry`, `vulture`, `rumdl`, `pytest`, `cargo`, `pnpm`, `vscode check`, `hooks check`, `hygiene`, `shims`, `git diff --check`) with `--sync`, `--fail-fast/--no-fail-fast`, and `--json`. |
+| `hypragent hooks` | Stage 1 | **Implemented** | `sync` writes thin `.githooks/{commit-msg,prepare-commit-msg}` wrappers (protecting unmanaged `.githooks/` and existing `.git/hooks/` unless `--force`) and activates `core.hooksPath` only at the repository root (safe across nested packages and worktrees); `check` detects hook drift and inactive hooks. |
+| `hypragent hygiene` | Stage 1 | **Implemented** | Downward-only ratchets (`file_loc`, `svelte_file_loc`, `test_file_loc`, `function_loc`, `nesting`, per-location `private_imports` with one-time `--baseline` and downward `--update-ratchet`), `forbid_imports` boundaries, `source_dirs`/flat-layout discovery, and test-hygiene bans (source-scraping & cross-test imports). |
+| `hypragent shims` | Stage 0 / 1 | **Implemented** | Live index of `SHIM(<pkg>):` tags across Python and TypeScript source roots; validates `Remove when:` notes, `_shims/` quarantine, and AST-verified `object.__setattr__` escape hatches. |
+| `hypragent deps` | Stage 0 | **Implemented** | Parses `uv.lock` and `pnpm-lock.yaml` (root importers + packages), joins direct, dev, and transitive shim-referenced packages against active `SHIM(<pkg>):` tags, and queries PyPI/npm latest GA releases (`--offline`, `--strict`). |
+| `hypragent gate` | Stage 1 | **Implemented** | Streaming Stage 1 runner executing the per-stack step registry (`ruff`, `ty`, `deptry`, `vulture`, `rumdl`, `pytest`, `cargo`, `pnpm`, `vscode check`, `hooks check`, `hygiene`, `shims`, `git diff --check`) with `[tool.hypragent.gate] skip`, `--sync`, `--fail-fast/--no-fail-fast`, and `--json`. |
 | `hypragent tests` | Stage 1 | *Planned* | Extended test-signal audit: sleep-polling/determinism smells, per-test duration budgets, and scoped mutation checks on changed files. |
 | `hypragent verify` | Stage 2 | *Planned* | Source-revision sync-drift checker (`Synced to commit <sha>` headers) and pinned deterministic TLA+/TLC, Quint, and proof runners. |
 | `hypragent perf` | Stage 4 | *Planned* | `-X importtime` forbidden-eager-import gate, CLI cold-start timings, scaling linearity checks, and dual-threshold JSON baseline diffing. |
@@ -40,7 +40,7 @@ Instead of static template engines (Cookiecutter / Copier) that drift after day 
    - **Managed** (kept aligned via `hypragent vscode sync` / `hypragent hooks sync`): `.vscode/settings.json` (merging only hypragent-owned keys), `.vscode/extensions.json`, and `.githooks/` wrappers (preserving unmanaged user hooks unless `--force`).
 5. **Cozy profiles & safe adoption:**
    - `--profile lib` (default), `--profile cli` (`typer` + `rich` + `pydantic-settings` + lazy-safe entrypoint + startup-budget test), `--profile api` (`fastapi` + `uvicorn` + `pydantic-settings`, optional `--with-db` for `sqlmodel`).
-   - `--dry-run` previews every create/update using the merged in-memory config without touching disk; `--verify` runs the unified Stage 1 `gate` (`uv sync`, `ruff`, `ty`, `deptry`, `vulture`, `rumdl`, `pytest`, `vscode check`, `hooks check`, `hygiene`, `shims`, `git diff --check`) and prints the full action table even on verification failure.
+   - `--dry-run` previews every create/update—including unified diffs for modified manifests and configs plus planned `core.hooksPath` activation—without touching disk; `--verify` runs the unified Stage 1 `gate` (`uv sync`, `ruff`, `ty`, `deptry`, `vulture`, `rumdl`, `pytest`, `vscode check`, `hooks check`, `hygiene`, `shims`, `git diff --check`) and prints the full action table even on verification failure.
 
 ## Declarative Config Surface (`[tool.hypragent]`)
 
@@ -51,7 +51,11 @@ Every key below is implemented and validated strictly (`extra = "forbid"`) by `h
 stacks = ["python"] # supported: "python", "rust-pyo3", "typescript" (alias: "typescript-web")
 # web_framework = "svelte" # optional: "react" or "svelte"
 # web_dir = "web"          # companion TS directory for full-stack repos
+# source_dirs = ["lib"]    # optional explicit scan roots for non-standard layouts
 ratchet_file = ".hypragent/ratchet.json"
+
+[tool.hypragent.gate]
+# skip = ["vulture", "rumdl"] # optional Stage 1 step names to omit
 
 [tool.hypragent.caps]
 file_loc = 650

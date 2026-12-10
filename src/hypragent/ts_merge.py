@@ -104,12 +104,20 @@ def _merge_missing_entries(
             target[key] = defaults[key]
 
 
-def _fmt_targets(framework: WebFramework | None) -> str:
+def _fmt_targets(
+    framework: WebFramework | None,
+    *,
+    source_dir: str = "src",
+    include_vite_config: bool = True,
+) -> str:
+    parts = [source_dir]
+    if include_vite_config:
+        parts.append("vite.config.ts")
     if framework == "svelte":
-        return "src vite.config.ts svelte.config.js index.html"
-    if framework == "react":
-        return "src vite.config.ts index.html"
-    return "src vite.config.ts"
+        parts.extend(["svelte.config.js", "index.html"])
+    elif framework == "react":
+        parts.append("index.html")
+    return " ".join(parts)
 
 
 def _default_scripts(
@@ -117,13 +125,20 @@ def _default_scripts(
     profile: Profile,
     framework: WebFramework | None,
     standalone: bool,
+    source_dir: str = "src",
+    include_vite_config: bool = True,
 ) -> dict[str, str]:
     scripts: dict[str, str] = {}
     if framework is not None:
         scripts["dev"] = "vite"
     elif profile == "api":
         scripts["start"] = "node dist/server.js"
-    targets = _fmt_targets(framework)
+    targets = _fmt_targets(
+        framework,
+        source_dir=source_dir,
+        include_vite_config=include_vite_config,
+    )
+    lint_targets = f"{source_dir} vite.config.ts" if include_vite_config else source_dir
     build_cmd = (
         _LIB_DECL_BUILD_CMD if framework is None and profile == "lib" else "vite build"
     )
@@ -131,7 +146,7 @@ def _default_scripts(
         {
             "fmt": f"oxfmt --write {targets}",
             "fmt:check": f"oxfmt --check {targets}",
-            "lint": "oxlint --deny-warnings src vite.config.ts",
+            "lint": f"oxlint --deny-warnings {lint_targets}",
             "check": (
                 "svelte-check --tsconfig ./tsconfig.json"
                 if framework == "svelte"
@@ -151,19 +166,20 @@ def _default_scripts(
 def _default_knip_config(
     *,
     framework: WebFramework | None,
+    source_dir: str = "src",
 ) -> dict[str, object]:
     if framework == "react":
         return {
-            "entry": ["src/main.tsx"],
-            "project": ["src/**/*.{ts,tsx}"],
+            "entry": [f"{source_dir}/main.tsx"],
+            "project": [f"{source_dir}/**/*.{{ts,tsx}}"],
         }
     if framework == "svelte":
         return {
-            "entry": ["src/main.ts"],
-            "project": ["src/**/*.{ts,svelte}"],
+            "entry": [f"{source_dir}/main.ts"],
+            "project": [f"{source_dir}/**/*.{{ts,svelte}}"],
         }
     return {
-        "project": ["src/**/*.ts"],
+        "project": [f"{source_dir}/**/*.ts"],
     }
 
 
@@ -203,6 +219,8 @@ def merge_package_json(
     profile: Profile = "lib",
     framework: WebFramework | None = None,
     standalone: bool = True,
+    source_dir: str = "src",
+    include_vite_config: bool = True,
 ) -> str:
     """Merge strict hypragent TypeScript defaults into `package.json`."""
     is_new = not raw_json.strip()
@@ -234,7 +252,11 @@ def merge_package_json(
 
     scripts = _ensure_object(data, "scripts")
     for key, command in _default_scripts(
-        profile=profile, framework=framework, standalone=standalone
+        profile=profile,
+        framework=framework,
+        standalone=standalone,
+        source_dir=source_dir,
+        include_vite_config=include_vite_config,
     ).items():
         scripts.setdefault(key, command)
 
@@ -250,7 +272,7 @@ def merge_package_json(
     )
 
     if "knip" not in data:
-        data["knip"] = _default_knip_config(framework=framework)
+        data["knip"] = _default_knip_config(framework=framework, source_dir=source_dir)
 
     if standalone:
         hypr = _ensure_object(data, "hypragent")
@@ -266,7 +288,7 @@ def merge_package_json(
 def _tsconfig_defaults(
     *,
     framework: WebFramework | None,
-    has_extends: bool,
+    strict_only: bool,
 ) -> dict[str, object]:
     strict_defaults: dict[str, object] = {
         "strict": True,
@@ -275,7 +297,7 @@ def _tsconfig_defaults(
         "noFallthroughCasesInSwitch": True,
         "noImplicitOverride": True,
     }
-    if has_extends:
+    if strict_only:
         return strict_defaults
     defaults: dict[str, object] = {
         "target": "ES2023",
@@ -304,29 +326,22 @@ def merge_tsconfig_json(
     *,
     framework: WebFramework | None = None,
 ) -> str:
-    """Merge strict TypeScript `compilerOptions` and `include` into `tsconfig.json`."""
+    """Merge strict TypeScript `compilerOptions` into `tsconfig.json`.
+
+    Brownfield `tsconfig.json` files only receive missing strictness flags so
+    existing `include`, `noEmit`, `module`, and build pipelines are preserved.
+    """
+    is_new = not raw_json.strip()
     data = deepcopy(parse_jsonc_object(raw_json, "tsconfig.json"))
     compiler = _ensure_object(data, "compilerOptions")
-    has_extends = isinstance(data.get("extends"), (str, list))
+    strict_only = not is_new or isinstance(data.get("extends"), (str, list))
 
     for key, value in _tsconfig_defaults(
-        framework=framework, has_extends=has_extends
+        framework=framework, strict_only=strict_only
     ).items():
         compiler.setdefault(key, value)
 
-    if not has_extends:
-        raw_include = data.get("include")
-        if raw_include is None:
-            include: list[object] = []
-            data["include"] = include
-        elif isinstance(raw_include, list):
-            include = list(raw_include)
-            data["include"] = include
-        else:
-            raise ValueError("Expected JSON array at `include` in tsconfig.json.")
-
-        for entry in ("src", "vite.config.ts"):
-            if entry not in include:
-                include.append(entry)
+    if is_new:
+        data["include"] = ["src", "vite.config.ts"]
 
     return format_json(data)

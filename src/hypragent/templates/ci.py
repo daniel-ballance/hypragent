@@ -1,27 +1,17 @@
-"""GitHub Actions CI workflow templates rendered from the Stage 1 step registry."""
+"""GitHub Actions CI workflow templates delegating Stage 1 to `hypragent gate`."""
 
 from __future__ import annotations
 
 from hypragent.config import HypragentConfig, has_typescript_stack
-from hypragent.steps import GateStep, stage1_steps
+from hypragent.hooks import HYPRAGENT_INSTALL_URL
 
 
-def format_step_command(step: GateStep, *, hypragent_prefix: str) -> str:
-    """Render a `GateStep` replacing leading `hypragent` with the target runner."""
-    if step.argv and step.argv[0] == "hypragent":
-        return " ".join([hypragent_prefix, *step.argv[1:]])
-    return step.shell_command()
-
-
-def _render_check_lines(config: HypragentConfig, *, hypragent_prefix: str) -> str:
-    steps = stage1_steps(
-        config,
-        include_sync=False,
-        include_hypragent_checks=True,
-    )
-    return "\n".join(
-        f"          {format_step_command(step, hypragent_prefix=hypragent_prefix)}"
-        for step in steps
+def _render_install_hypragent_step() -> str:
+    return (
+        "      - name: Install hypragent\n"
+        "        run: |\n"
+        f"          uv tool install {HYPRAGENT_INSTALL_URL}\n"
+        '          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"\n'
     )
 
 
@@ -33,11 +23,17 @@ def _render_commit_check_steps() -> str:
         "          PR_TITLE: ${{ github.event.pull_request.title }}\n"
         "          BASE_REF: origin/${{ github.base_ref }}\n"
         "        run: |\n"
-        '          uvx hypragent commits check --range --base "$BASE_REF"\n'
-        '          uvx hypragent commits check --message "$PR_TITLE"\n\n'
+        '          hypragent commits check --range --base "$BASE_REF"\n'
+        '          hypragent commits check --message "$PR_TITLE"\n\n'
         "      - name: Validate push commit\n"
         "        if: github.event_name == 'push'\n"
-        "        run: uvx hypragent commits check --rev-range HEAD~1..HEAD\n"
+        "        run: |\n"
+        "          if git rev-parse --verify -q HEAD~1 >/dev/null; then\n"
+        "            hypragent commits check --rev-range HEAD~1..HEAD\n"
+        "          else\n"
+        '            msg="$(git log -1 --format=%B HEAD)"\n'
+        '            hypragent commits check --message "$msg"\n'
+        "          fi\n"
     )
 
 
@@ -45,7 +41,6 @@ def render_ci_workflow(
     *,
     config: HypragentConfig | None = None,
     web_dir: str | None = None,
-    hypragent_prefix: str = "uvx hypragent",
 ) -> str:
     """Render a GitHub Actions Stage 1 workflow for Python or full-stack repos."""
     effective = config or HypragentConfig(
@@ -76,7 +71,6 @@ def render_ci_workflow(
         if effective_web_dir is not None
         else ""
     )
-    checks_block = _render_check_lines(effective, hypragent_prefix=hypragent_prefix)
     return (
         "name: CI\n\n"
         "on:\n"
@@ -97,20 +91,18 @@ def render_ci_workflow(
         "        uses: astral-sh/setup-uv@v5\n"
         "        with:\n"
         "          enable-cache: true\n\n"
+        f"{_render_install_hypragent_step()}\n"
         "      - name: Sync environment\n"
         "        run: uv sync\n"
         f"{web_setup}\n"
-        "      - name: Run Stage 1 checks and tests\n"
-        "        run: |\n"
-        f"{checks_block}\n\n"
+        "      - name: Run Stage 1 verification gate\n"
+        "        run: hypragent gate\n\n"
         f"{_render_commit_check_steps()}"
     )
 
 
-def render_ts_ci_workflow(*, config: HypragentConfig | None = None) -> str:
+def render_ts_ci_workflow() -> str:
     """Render a GitHub Actions Stage 1 workflow for standalone TypeScript repos."""
-    effective = config or HypragentConfig(stacks=["typescript"])
-    checks_block = _render_check_lines(effective, hypragent_prefix="uvx hypragent")
     return (
         "name: CI\n\n"
         "on:\n"
@@ -136,14 +128,14 @@ def render_ts_ci_workflow(*, config: HypragentConfig | None = None) -> str:
         "        with:\n"
         "          node-version: '22'\n"
         "          cache: 'pnpm'\n\n"
-        "      - name: Install uv (for hypragent checks)\n"
+        "      - name: Install uv\n"
         "        uses: astral-sh/setup-uv@v5\n"
         "        with:\n"
         "          enable-cache: true\n\n"
+        f"{_render_install_hypragent_step()}\n"
         "      - name: Install dependencies\n"
         "        run: pnpm install --frozen-lockfile\n\n"
-        "      - name: Run Stage 1 checks and tests\n"
-        "        run: |\n"
-        f"{checks_block}\n\n"
+        "      - name: Run Stage 1 verification gate\n"
+        "        run: hypragent gate\n\n"
         f"{_render_commit_check_steps()}"
     )

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from hypragent.config import HypragentConfig
+from hypragent.config import HypragentConfig, resolve_project_root
 from hypragent.hooks import check_hooks
 from hypragent.hygiene import check_hygiene
 from hypragent.shims import check_shims
@@ -23,6 +25,7 @@ class StepOutcome(BaseModel):
     ok: bool
     command: str
     output: str = ""
+    duration_ms: int = 0
 
 
 class GateResult(BaseModel):
@@ -32,6 +35,7 @@ class GateResult(BaseModel):
     stage: int = 1
     steps: list[StepOutcome] = Field(default_factory=list)
     failed_step: str | None = None
+    duration_ms: int = 0
 
 
 def clean_subprocess_env() -> dict[str, str]:
@@ -130,32 +134,45 @@ def run_stage1_gate(
     *,
     include_sync: bool = False,
     fail_fast: bool = True,
+    on_step_start: Callable[[GateStep, int, int], None] | None = None,
+    on_step_done: Callable[[StepOutcome, int, int], None] | None = None,
 ) -> GateResult:
     """Execute the ordered Stage 1 verification gate for `project_root`."""
-    root = project_root.resolve()
+    root = resolve_project_root(project_root)
     steps = stage1_steps(
         config,
         include_sync=include_sync,
         include_hypragent_checks=True,
         project_root=root,
     )
+    total = len(steps)
     outcomes: list[StepOutcome] = []
     failed_step: str | None = None
+    gate_start = time.perf_counter()
 
-    for step in steps:
+    for idx, step in enumerate(steps, start=1):
+        if on_step_start is not None:
+            on_step_start(step, idx, total)
+        step_start = time.perf_counter()
         outcome = _run_in_process_check(step, root, config)
         if outcome is None:
             outcome = _run_shell_step(step, root)
+        elapsed_ms = int((time.perf_counter() - step_start) * 1000)
+        outcome = outcome.model_copy(update={"duration_ms": elapsed_ms})
         outcomes.append(outcome)
+        if on_step_done is not None:
+            on_step_done(outcome, idx, total)
         if not outcome.ok:
             if failed_step is None:
                 failed_step = step.name
             if fail_fast:
                 break
 
+    total_ms = int((time.perf_counter() - gate_start) * 1000)
     return GateResult(
         ok=failed_step is None,
         stage=1,
         steps=outcomes,
         failed_step=failed_step,
+        duration_ms=total_ms,
     )

@@ -88,6 +88,12 @@ def _render_init_output(result: object, *, dry_run: bool, as_json: bool) -> None
         table.add_row(escape(action.path), escape(action.kind))
     console.print(table)
 
+    if dry_run:
+        for action in result.actions:
+            if action.diff is not None and action.diff != "":
+                console.print(f"\n[cyan]Diff preview ({escape(action.path)}):[/cyan]")
+                console.print(escape(action.diff))
+
     for note in result.notes:
         console.print(f"[yellow]Note:[/yellow] {escape(note)}")
 
@@ -141,10 +147,17 @@ def init_cmd(
     ] = None,
     index_url: Annotated[
         str | None,
-        typer.Option("--index-url", help="Custom index URL for `[[tool.uv.index]]`."),
+        typer.Option(
+            "--index-url",
+            help="Custom package index URL written to uv's tool.uv.index table.",
+        ),
     ] = None,
     index_name: Annotated[
-        str, typer.Option("--index-name", help="Name for `[[tool.uv.index]]` entry.")
+        str,
+        typer.Option(
+            "--index-name",
+            help="Name for the custom uv tool.uv.index entry.",
+        ),
     ] = "custom",
     with_db: Annotated[
         bool, typer.Option("--with-db", help="Include SQLModel in dependencies.")

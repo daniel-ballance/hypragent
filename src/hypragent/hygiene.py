@@ -8,31 +8,27 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from hypragent.config import HypragentConfig, has_typescript_stack
+from hypragent.config import (
+    HypragentConfig,
+    discover_source_files,
+    resolve_project_root,
+)
 from hypragent.diagnostics import CheckReport, Diagnostic
 from hypragent.fs import atomic_write_text, format_json, read_json_object
 
-_IGNORED_DIRS = frozenset(
-    {
-        ".git",
-        ".venv",
-        "venv",
-        "node_modules",
-        "dist",
-        "build",
-        "target",
-        "__pycache__",
-        ".pytest_cache",
-        ".ruff_cache",
-        ".rumdl_cache",
-        ".vite",
-    }
-)
 _TS_IMPORT_RE = re.compile(
     r"""(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]"""
 )
 _TS_RAW_SCRAPE_RE = re.compile(
     r"""(?:\?raw['"]|import\.meta\.glob\([^)]*raw|readFileSync\([^)]*src/)"""
+)
+_RATCHETABLE_RULES = frozenset(
+    {
+        "hygiene:file-loc",
+        "hygiene:function-loc",
+        "hygiene:nesting",
+        "hygiene:private-imports",
+    }
 )
 _NESTING_NODES = (
     ast.If,
@@ -60,18 +56,6 @@ def _load_ratchet(project_root: Path, config: HypragentConfig) -> RatchetState:
     if not path.is_file():
         return RatchetState()
     return RatchetState.model_validate(read_json_object(path))
-
-
-def _iter_files(base: Path, suffixes: tuple[str, ...]) -> list[Path]:
-    if not base.is_dir():
-        return []
-    return [
-        path
-        for path in sorted(base.rglob("*"))
-        if not any(part in _IGNORED_DIRS for part in path.parts)
-        and path.is_file()
-        and path.suffix in suffixes
-    ]
 
 
 def _is_test_file(rel_path: str) -> bool:
@@ -149,16 +133,15 @@ def _check_python_import_node(
     is_test: bool,
     config: HypragentConfig,
     diagnostics: list[Diagnostic],
-    observed: RatchetState,
+    private_sites: list[tuple[str, int, str]],
 ) -> None:
     if isinstance(node, ast.ImportFrom):
         module = node.module or ""
         if not is_test:
-            observed.private_imports += sum(
-                1
-                for alias in node.names
-                if alias.name != "_" and _is_private_symbol(alias.name)
-            )
+            for alias in node.names:
+                if alias.name != "_" and _is_private_symbol(alias.name):
+                    symbol = f"{module}.{alias.name}" if module else alias.name
+                    private_sites.append((rel_path, node.lineno, symbol))
         elif config.boundaries.forbid_cross_test_imports and module.startswith(
             ("test_", "tests.test_")
         ):
@@ -198,6 +181,7 @@ def _check_python_ast(
     ratchet: RatchetState,
     diagnostics: list[Diagnostic],
     observed: RatchetState,
+    private_sites: list[tuple[str, int, str]],
 ) -> None:
     try:
         tree = ast.parse(text, filename=rel_path)
@@ -219,7 +203,7 @@ def _check_python_ast(
             )
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             _check_python_import_node(
-                rel_path, node, is_test, config, diagnostics, observed
+                rel_path, node, is_test, config, diagnostics, private_sites
             )
 
 
@@ -290,30 +274,21 @@ def _check_ts_file(
             _check_forbidden_import(rel_path, idx, spec, config, diagnostics)
 
 
-def _collect_target_files(root: Path, config: HypragentConfig) -> list[Path]:
-    scan_dirs: list[Path] = []
-    if "python" in config.stacks:
-        scan_dirs.extend([root / "src", root / "tests"])
-    if has_typescript_stack(config.stacks):
-        ts_base = root if config.web_dir == "." else root / config.web_dir
-        scan_dirs.append(ts_base / "src")
-
-    seen: set[Path] = set()
-    files: list[Path] = []
-    for directory in scan_dirs:
-        for path in _iter_files(directory, (".py", ".ts", ".tsx", ".svelte")):
-            if path not in seen:
-                seen.add(path)
-                files.append(path)
-    return files
-
-
 def _file_loc_cap(path: Path, is_test: bool, config: HypragentConfig) -> int:
     if is_test:
         return config.caps.test_file_loc
     if path.suffix == ".svelte":
         return config.caps.svelte_file_loc
     return config.caps.file_loc
+
+
+def _has_ratchet_debt(state: RatchetState) -> bool:
+    return bool(
+        state.file_loc
+        or state.function_loc
+        or state.nesting
+        or state.private_imports > 0
+    )
 
 
 def _write_downward_ratchet(
@@ -342,30 +317,21 @@ def _write_downward_ratchet(
         ),
     )
     target = project_root / config.ratchet_file
-    if (
-        not updated.file_loc
-        and not updated.function_loc
-        and not updated.nesting
-        and updated.private_imports == 0
-    ):
+    if not _has_ratchet_debt(updated):
         target.unlink(missing_ok=True)
         return
     atomic_write_text(target, format_json(updated.model_dump()))
 
 
-def check_hygiene(
-    project_root: Path,
+def _scan_hygiene_files(
+    root: Path,
+    files: list[Path],
     config: HypragentConfig,
-    *,
-    update_ratchet: bool = False,
-) -> CheckReport:
-    """Run Stage 1 hygiene checks (LOC, complexity, boundaries, test signal)."""
-    root = project_root.resolve()
-    ratchet = _load_ratchet(root, config)
-    observed = RatchetState()
-    diagnostics: list[Diagnostic] = []
-    files = _collect_target_files(root, config)
-
+    ratchet: RatchetState,
+    diagnostics: list[Diagnostic],
+    observed: RatchetState,
+) -> list[tuple[str, int, str]]:
+    private_sites: list[tuple[str, int, str]] = []
     for path in files:
         rel_path = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8")
@@ -387,30 +353,129 @@ def check_hygiene(
 
         if path.suffix == ".py":
             _check_python_ast(
-                rel_path, text, is_test, config, ratchet, diagnostics, observed
+                rel_path,
+                text,
+                is_test,
+                config,
+                ratchet,
+                diagnostics,
+                observed,
+                private_sites,
             )
         else:
             _check_ts_file(rel_path, text, is_test, config, diagnostics)
+    return private_sites
 
-    private_limit = max(config.caps.private_imports, ratchet.private_imports)
-    if observed.private_imports > private_limit:
-        diagnostics.append(
-            Diagnostic(
-                rule="hygiene:private-imports",
-                message=(
-                    f"Found {observed.private_imports} cross-module private import(s) "
-                    f"(limit {private_limit})."
-                ),
+
+def _apply_ratchet_mode(
+    root: Path,
+    config: HypragentConfig,
+    ratchet: RatchetState,
+    observed: RatchetState,
+    diagnostics: list[Diagnostic],
+    file_count: int,
+    *,
+    baseline: bool,
+    update_ratchet: bool,
+) -> tuple[list[Diagnostic], str]:
+    summary = f"Checked {file_count} source/test file(s)."
+    if baseline:
+        if _has_ratchet_debt(observed):
+            atomic_write_text(
+                root / config.ratchet_file, format_json(observed.model_dump())
             )
-        )
-
+            summary = (
+                f"Checked {file_count} source/test file(s); "
+                f"baselined legacy caps in {config.ratchet_file}."
+            )
+        else:
+            summary = (
+                f"Checked {file_count} source/test file(s); "
+                "no legacy cap debt to baseline."
+            )
+        remaining = [d for d in diagnostics if d.rule not in _RATCHETABLE_RULES]
+        return remaining, summary
     if update_ratchet and not diagnostics:
         _write_downward_ratchet(root, config, ratchet, observed)
+    return diagnostics, summary
 
+
+def check_hygiene(
+    project_root: Path,
+    config: HypragentConfig,
+    *,
+    update_ratchet: bool = False,
+    baseline: bool = False,
+) -> CheckReport:
+    """Run Stage 1 hygiene checks (LOC, complexity, boundaries, test signal)."""
+    if baseline and update_ratchet:
+        raise ValueError("Cannot pass both `--baseline` and `--update-ratchet`.")
+
+    root = resolve_project_root(project_root)
+    if baseline and (root / config.ratchet_file).is_file():
+        raise ValueError(
+            f"Ratchet file `{config.ratchet_file}` already exists; "
+            "use `--update-ratchet` to tighten ceilings downward."
+        )
+
+    files = discover_source_files(root, config, include_tests=True)
+    if not files:
+        return CheckReport(
+            check="hygiene",
+            stage=1,
+            ok=False,
+            diagnostics=[
+                Diagnostic(
+                    rule="hygiene:no-files",
+                    message=(
+                        f"No source or test files found under `{root}`; "
+                        "configure `source_dirs` in `[tool.hypragent]` if using "
+                        "a custom layout."
+                    ),
+                )
+            ],
+            summary="Checked 0 source/test file(s).",
+        )
+
+    ratchet = _load_ratchet(root, config)
+    observed = RatchetState()
+    diagnostics: list[Diagnostic] = []
+    private_sites = _scan_hygiene_files(
+        root, files, config, ratchet, diagnostics, observed
+    )
+
+    private_count = len(private_sites)
+    if private_count > config.caps.private_imports:
+        observed.private_imports = private_count
+    private_limit = max(config.caps.private_imports, ratchet.private_imports)
+    if private_count > private_limit:
+        for site_path, site_line, symbol in private_sites:
+            diagnostics.append(
+                Diagnostic(
+                    rule="hygiene:private-imports",
+                    path=site_path,
+                    line=site_line,
+                    message=(
+                        f"Cross-module private import `{symbol}` "
+                        f"({private_count} total, limit {private_limit})."
+                    ),
+                )
+            )
+
+    diagnostics, summary = _apply_ratchet_mode(
+        root,
+        config,
+        ratchet,
+        observed,
+        diagnostics,
+        len(files),
+        baseline=baseline,
+        update_ratchet=update_ratchet,
+    )
     return CheckReport(
         check="hygiene",
         stage=1,
         ok=not diagnostics,
         diagnostics=diagnostics,
-        summary=f"Checked {len(files)} source/test file(s).",
+        summary=summary,
     )

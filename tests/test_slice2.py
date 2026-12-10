@@ -96,6 +96,9 @@ def test_hygiene_enforces_caps_boundaries_test_rules_and_downward_ratchet(
         "hygiene:forbid-import",
         "hygiene:cross-test-import",
     }.issubset(rules)
+    priv_diags = [d for d in report.diagnostics if d.rule == "hygiene:private-imports"]
+    assert priv_diags[0].path == "src/myapp/core/engine.py"
+    assert priv_diags[0].line == 2
 
     # Seed a legacy ratchet file covering the current file_loc/function_loc/nesting.
     ratchet_path = tmp_path / ".hypragent" / "ratchet.json"
@@ -183,6 +186,15 @@ def test_shims_validates_quarantine_remove_when_and_setattr(tmp_path: Path) -> N
     good = check_shims(tmp_path, HypragentConfig())
     assert good.ok
 
+    # Docstrings and comments mentioning `object.__setattr__(` are ignored by AST scan.
+    (src / "docs_only.py").write_text(
+        '"""Never call object.__setattr__(x, "a", 1) without a tag."""\n'
+        "# Example: object.__setattr__(obj, 'y', 2)\n"
+        'MSG = "object.__setattr__(a, b, c)"\n',
+        encoding="utf-8",
+    )
+    assert check_shims(tmp_path, HypragentConfig()).ok
+
 
 def test_deps_offline_joins_lockfiles_with_active_shims(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
@@ -238,12 +250,186 @@ def test_gate_runs_stage1_checks_and_reports_failures(tmp_path: Path) -> None:
     assert not res.ok
     assert res.failed_step is not None
 
+    # Empty directory fails hygiene with hygiene:no-files (no false green).
     cli_res = runner.invoke(app, ["hygiene", str(tmp_path), "--json"])
-    assert cli_res.exit_code == 0
+    assert cli_res.exit_code == 1
     payload = json.loads(cli_res.stdout)
     assert payload["check"] == "hygiene"
-    assert payload["ok"] is True
+    assert payload["ok"] is False
+    assert payload["diagnostics"][0]["rule"] == "hygiene:no-files"
+
+    # Nonexistent target path exits 2 cleanly.
+    missing = runner.invoke(app, ["hygiene", str(tmp_path / "does-not-exist")])
+    assert missing.exit_code == 2
 
     shims_res = runner.invoke(app, ["shims", str(tmp_path), "--json"])
     assert shims_res.exit_code == 0
     assert json.loads(shims_res.stdout)["check"] == "shims"
+
+
+def test_hygiene_baseline_subdir_resolution_and_flat_layout(tmp_path: Path) -> None:
+    pkg = tmp_path / "mypkg"
+    pkg.mkdir()
+    (tmp_path / "pyproject.toml").write_text(
+        "[project]\n"
+        'name = "mypkg"\n'
+        'version = "0.1.0"\n\n'
+        "[tool.hypragent.caps]\n"
+        "file_loc = 4\n",
+        encoding="utf-8",
+    )
+    (pkg / "__init__.py").write_text(
+        "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\nf = 6\n", encoding="utf-8"
+    )
+
+    # Running from a subdirectory resolves project root upward.
+    sub_res = runner.invoke(app, ["hygiene", str(pkg), "--json"])
+    assert sub_res.exit_code == 1
+    assert json.loads(sub_res.stdout)["diagnostics"][0]["path"] == "mypkg/__init__.py"
+
+    # `--baseline` seeds `.hypragent/ratchet.json` once on a legacy repo.
+    base_res = runner.invoke(app, ["hygiene", str(tmp_path), "--baseline", "--json"])
+    assert base_res.exit_code == 0, base_res.output
+    ratchet_path = tmp_path / ".hypragent" / "ratchet.json"
+    assert ratchet_path.is_file()
+    assert json.loads(ratchet_path.read_text(encoding="utf-8"))["file_loc"] == {
+        "mypkg/__init__.py": 6
+    }
+
+    # Subsequent hygiene passes; second `--baseline` refuses to raise/overwrite ratchet.
+    assert runner.invoke(app, ["hygiene", str(tmp_path)]).exit_code == 0
+    second_base = runner.invoke(app, ["hygiene", str(tmp_path), "--baseline"])
+    assert second_base.exit_code == 2
+
+    # Shrinking file + `--update-ratchet` tightens ceiling downward.
+    (pkg / "__init__.py").write_text(
+        "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n", encoding="utf-8"
+    )
+    assert (
+        runner.invoke(app, ["hygiene", str(tmp_path), "--update-ratchet"]).exit_code
+        == 0
+    )
+    assert json.loads(ratchet_path.read_text(encoding="utf-8"))["file_loc"] == {
+        "mypkg/__init__.py": 5
+    }
+
+
+def test_deps_pnpm_importers_python_groups_transitive_shims_and_strict_json(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    import pytest
+
+    from hypragent import deps as deps_mod
+
+    mp = monkeypatch if isinstance(monkeypatch, pytest.MonkeyPatch) else None
+    assert mp is not None
+
+    (tmp_path / "pyproject.toml").write_text(
+        "[project]\n"
+        'name = "demo"\n'
+        'version = "0.1.0"\n'
+        'dependencies = ["fastapi>=0.115.0"]\n\n'
+        "[dependency-groups]\n"
+        'dev = ["pytest>=8.0.0"]\n\n'
+        "[tool.hypragent]\n"
+        'stacks = ["python", "typescript"]\n'
+        'web_dir = "web"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "uv.lock").write_text(
+        '[[package]]\nname = "fastapi"\nversion = "0.115.0"\n\n'
+        '[[package]]\nname = "pytest"\nversion = "8.3.0"\n\n'
+        '[[package]]\nname = "starlette"\nversion = "0.41.0"\n',
+        encoding="utf-8",
+    )
+    shim_dir = tmp_path / "src" / "demo" / "_shims"
+    shim_dir.mkdir(parents=True)
+    # Transitive dependency shim (`starlette` is only in uv.lock, not pyproject.toml).
+    (shim_dir / "starlette_fix.py").write_text(
+        "# SHIM(starlette): header workaround\n# Remove when: starlette >= 0.42\n",
+        encoding="utf-8",
+    )
+
+    web_dir = tmp_path / "web"
+    web_dir.mkdir()
+    (web_dir / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "demo-web",
+                "dependencies": {"@scope/pkg": "^2.0.0"},
+                "devDependencies": {"vitest": "^5.1.2"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Real pnpm v9 lockfile with blank lines, root importer, peers & multi-version.
+    (web_dir / "pnpm-lock.yaml").write_text(
+        "lockfileVersion: '9.0'\n\n"
+        "importers:\n\n"
+        "  .:\n"
+        "    dependencies:\n"
+        "      '@scope/pkg':\n"
+        "        specifier: ^2.0.0\n"
+        "        version: 2.3.4(react@19.3.1)\n"
+        "    devDependencies:\n"
+        "      vitest:\n"
+        "        specifier: ^5.1.2\n"
+        "        version: 5.1.2\n\n"
+        "packages:\n\n"
+        "  '@scope/pkg@1.0.0':\n"
+        "    resolution: {}\n\n"
+        "  '@scope/pkg@2.3.4':\n"
+        "    resolution: {}\n\n"
+        "  vitest@5.1.2:\n"
+        "    resolution: {}\n",
+        encoding="utf-8",
+    )
+
+    cfg = HypragentConfig(stacks=["python", "typescript"], web_dir="web")
+    offline_rep = audit_dependencies(tmp_path, cfg, offline=True)
+    by_key = {(d.ecosystem, d.name): d for d in offline_rep.dependencies}
+    assert by_key[("python", "pytest")].locked_version == "8.3.0"
+    assert by_key[("python", "starlette")].locked_version == "0.41.0"
+    assert len(by_key[("python", "starlette")].shims) == 1
+    # Exact root importer version wins over earlier `1.0.0` in `packages:`.
+    assert by_key[("npm", "@scope/pkg")].locked_version == "2.3.4"
+    assert by_key[("npm", "vitest")].locked_version == "5.1.2"
+
+    # Strict mode sets `ok: false` in JSON when outdated shimmed dep triggers warning.
+    mp.setattr(
+        deps_mod,
+        "_fetch_pypi_latest",
+        lambda name: "0.42.0" if name == "starlette" else None,
+    )
+    mp.setattr(deps_mod, "_fetch_npm_latest", lambda _name: None)
+    strict_cli = runner.invoke(app, ["deps", str(tmp_path), "--strict", "--json"])
+    assert strict_cli.exit_code == 1
+    strict_payload = json.loads(strict_cli.stdout)
+    assert strict_payload["ok"] is False
+    assert any("starlette" in w for w in strict_payload["warnings"])
+
+
+def test_gate_skip_config_and_streaming_callbacks(tmp_path: Path) -> None:
+    from hypragent.config import GateConfig
+    from hypragent.steps import stage1_steps
+
+    cfg = HypragentConfig(stacks=["python"], gate=GateConfig(skip=["vulture", "rumdl"]))
+    names = [s.name for s in stage1_steps(cfg)]
+    assert "vulture" not in names
+    assert "rumdl" not in names
+    assert "pytest" in names
+
+    started: list[str] = []
+    finished: list[str] = []
+    res = run_stage1_gate(
+        tmp_path,
+        cfg,
+        include_sync=False,
+        fail_fast=True,
+        on_step_start=lambda step, _i, _n: started.append(step.name),
+        on_step_done=lambda out, _i, _n: finished.append(out.name),
+    )
+    assert started == finished
+    assert len(started) == len(res.steps) >= 1
+    assert finished[-1] == res.failed_step
+    assert res.duration_ms >= 0
