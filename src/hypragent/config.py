@@ -10,6 +10,56 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from hypragent.fs import read_json_object
+from hypragent.stage_config import (
+    ImportBudgetRule,
+    LiveConfig,
+    LiveSmokeTarget,
+    LiveTargetKind,
+    LiveTier,
+    PerfBenchmark,
+    PerfConfig,
+    SkillsConfig,
+    TestsConfig,
+    VerifyConfig,
+    VerifyTarget,
+    validate_repo_relative_path,
+)
+
+__all__ = [
+    "BoundariesConfig",
+    "CapsConfig",
+    "CommitsConfig",
+    "ForbidImportRule",
+    "GateConfig",
+    "HypragentConfig",
+    "ImportBudgetRule",
+    "LiveConfig",
+    "LiveSmokeTarget",
+    "LiveTargetKind",
+    "LiveTier",
+    "PackageIndexConfig",
+    "PerfBenchmark",
+    "PerfConfig",
+    "Profile",
+    "ShimsConfig",
+    "SkillsConfig",
+    "Stack",
+    "TestsConfig",
+    "VSCodeConfig",
+    "VerifyConfig",
+    "VerifyTarget",
+    "WebFramework",
+    "default_commit_types",
+    "default_stacks",
+    "detect_python_source_dirs",
+    "detect_web_framework",
+    "discover_source_files",
+    "has_typescript_stack",
+    "load_config",
+    "parse_pyproject_config",
+    "resolve_project_root",
+    "validate_repo_relative_path",
+]
 
 Stack = Literal["python", "rust-pyo3", "typescript", "typescript-web"]
 WebFramework = Literal["react", "svelte"]
@@ -243,6 +293,11 @@ class HypragentConfig(BaseModel):
     boundaries: BoundariesConfig = Field(default_factory=BoundariesConfig)
     shims: ShimsConfig = Field(default_factory=ShimsConfig)
     gate: GateConfig = Field(default_factory=GateConfig)
+    tests: TestsConfig = Field(default_factory=TestsConfig)
+    verify: VerifyConfig = Field(default_factory=VerifyConfig)
+    live: LiveConfig = Field(default_factory=LiveConfig)
+    perf: PerfConfig = Field(default_factory=PerfConfig)
+    skills: SkillsConfig = Field(default_factory=SkillsConfig)
 
     @field_validator("stacks")
     @classmethod
@@ -261,26 +316,15 @@ class HypragentConfig(BaseModel):
         cleaned = value.strip()
         if not cleaned or cleaned == ".":
             return "."
-        path = Path(cleaned)
-        if path.is_absolute() or ".." in path.parts:
-            raise ValueError(
-                f"`web_dir` must be a relative path inside the repository: {value!r}."
-            )
-        normalized = path.as_posix().lstrip("./")
-        return normalized or "."
+        return validate_repo_relative_path(cleaned, "web_dir", allow_dot=True)
 
     @field_validator("source_dirs")
     @classmethod
     def _validate_source_dirs(cls, value: list[str]) -> list[str]:
         cleaned: list[str] = []
         for item in value:
-            path = Path(item.strip())
-            if path.is_absolute() or ".." in path.parts:
-                raise ValueError(
-                    f"`source_dirs` entry must stay inside repository: {item!r}."
-                )
-            norm = path.as_posix().lstrip("./")
-            if norm and norm not in cleaned:
+            norm = validate_repo_relative_path(item, "source_dirs", allow_dot=True)
+            if norm not in cleaned:
                 cleaned.append(norm)
         return cleaned
 

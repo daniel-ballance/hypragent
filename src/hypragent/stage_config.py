@@ -1,0 +1,326 @@
+"""Declarative config sub-models for Stages 1-4 checks and bundled skills."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import ClassVar, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+LiveTargetKind = Literal["cli", "api", "web", "command"]
+LiveTier = Literal["tier1", "tier2"]
+
+
+def validate_repo_relative_path(
+    value: str,
+    field_name: str,
+    *,
+    allow_dot: bool = False,
+) -> str:
+    """Validate that a configured path stays strictly inside the repository root."""
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"`{field_name}` must not be empty.")
+    if cleaned == ".":
+        if allow_dot:
+            return "."
+        raise ValueError(f"`{field_name}` must name a specific relative path.")
+    path = Path(cleaned)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError(
+            f"`{field_name}` must be a relative path inside the repository: {value!r}."
+        )
+    normalized = path.as_posix()
+    while normalized.startswith("./"):
+        normalized = normalized.removeprefix("./")
+    if not normalized or normalized == ".":
+        if allow_dot:
+            return "."
+        raise ValueError(f"`{field_name}` must name a specific relative path.")
+    return normalized
+
+
+class TestsConfig(BaseModel):
+    """Stage 1 test-signal hygiene settings under `[tool.hypragent.tests]`."""
+
+    __test__: ClassVar[bool] = False
+    model_config = ConfigDict(extra="forbid")
+
+    forbid_sleep: bool = True
+    forbid_source_scraping: bool = True
+    max_test_duration_ms: int | None = None
+
+    @field_validator("max_test_duration_ms")
+    @classmethod
+    def _validate_duration(cls, value: int | None) -> int | None:
+        if value is not None and value < 1:
+            raise ValueError("`max_test_duration_ms` must be >= 1 (or null).")
+        return value
+
+
+class VerifyTarget(BaseModel):
+    """One formal verification artifact or checker under `[tool.hypragent.verify]`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    spec: str
+    covers: list[str] = Field(default_factory=list)
+    command: list[str] = Field(default_factory=list)
+    timeout_seconds: int = 120
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("`name` must not be empty.")
+        return cleaned
+
+    @field_validator("spec")
+    @classmethod
+    def _validate_spec(cls, value: str) -> str:
+        return validate_repo_relative_path(value, "spec")
+
+    @field_validator("covers")
+    @classmethod
+    def _validate_covers(cls, value: list[str]) -> list[str]:
+        return [validate_repo_relative_path(item, "covers") for item in value]
+
+    @field_validator("timeout_seconds")
+    @classmethod
+    def _validate_timeout(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("`timeout_seconds` must be >= 1.")
+        return value
+
+
+class VerifyConfig(BaseModel):
+    """Stage 2 formal verification & sync-drift config (`[tool.hypragent.verify]`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    targets: list[VerifyTarget] = Field(default_factory=list)
+    scan_dirs: list[str] = Field(default_factory=lambda: ["specs", "formal", "models"])
+    fail_on_uncommitted_drift: bool = True
+
+    @field_validator("scan_dirs")
+    @classmethod
+    def _validate_scan_dirs(cls, value: list[str]) -> list[str]:
+        return [validate_repo_relative_path(item, "scan_dirs") for item in value]
+
+
+class LiveSmokeTarget(BaseModel):
+    """One deterministic Stage 3 live smoke check under `[tool.hypragent.live]`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    kind: LiveTargetKind = "command"
+    command: list[str]
+    cwd: str = "."
+    ready_url: str | None = None
+    expect_status: int = 200
+    expect_stdout: str | None = None
+    timeout_seconds: int = 30
+    tier: LiveTier = "tier2"
+    uncovered_layers: list[str] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("`name` must not be empty.")
+        return cleaned
+
+    @field_validator("command")
+    @classmethod
+    def _validate_command(cls, value: list[str]) -> list[str]:
+        if not value or any(not part.strip() for part in value):
+            raise ValueError("`command` must be a non-empty argv list.")
+        return value
+
+    @field_validator("cwd")
+    @classmethod
+    def _validate_cwd(cls, value: str) -> str:
+        return validate_repo_relative_path(value, "cwd", allow_dot=True)
+
+    @field_validator("timeout_seconds")
+    @classmethod
+    def _validate_timeout(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("`timeout_seconds` must be >= 1.")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_server_target(self) -> LiveSmokeTarget:
+        if self.kind in {"api", "web"} and (
+            self.ready_url is None or not self.ready_url.strip()
+        ):
+            raise ValueError(
+                f"`ready_url` is required for `{self.kind}` live target `{self.name}`."
+            )
+        return self
+
+
+class LiveConfig(BaseModel):
+    """Stage 3 deterministic live smoke settings under `[tool.hypragent.live]`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    targets: list[LiveSmokeTarget] = Field(default_factory=list)
+    artifacts_dir: str = ".hypragent/live"
+
+    @field_validator("artifacts_dir")
+    @classmethod
+    def _validate_artifacts_dir(cls, value: str) -> str:
+        return validate_repo_relative_path(value, "artifacts_dir")
+
+
+class ImportBudgetRule(BaseModel):
+    """Deterministic `sys.modules` lazy-import budget under `[tool.hypragent.perf]`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    import_module: str | None = None
+    cli_callable: str | None = None
+    cli_args: list[str] = Field(default_factory=lambda: ["--help"])
+    forbid: list[str]
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("`name` must not be empty.")
+        return cleaned
+
+    @field_validator("forbid")
+    @classmethod
+    def _validate_forbid(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("`forbid` must list at least one module name.")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_entry(self) -> ImportBudgetRule:
+        has_mod = self.import_module is not None and self.import_module.strip() != ""
+        has_cli = self.cli_callable is not None and self.cli_callable.strip() != ""
+        if has_mod == has_cli:
+            raise ValueError(
+                f"Import budget `{self.name}` must set exactly one of "
+                "`import_module` or `cli_callable`."
+            )
+        if has_cli and ":" not in (self.cli_callable or ""):
+            raise ValueError(
+                f"`cli_callable` for `{self.name}` must use `module:attr` syntax."
+            )
+        return self
+
+
+class PerfBenchmark(BaseModel):
+    """One repeatable offline benchmark under `[tool.hypragent.perf]`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    command: list[str]
+    cwd: str = "."
+    runs: int = 5
+    warmup: int = 1
+    max_ms: float | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("`name` must not be empty.")
+        return cleaned
+
+    @field_validator("command")
+    @classmethod
+    def _validate_command(cls, value: list[str]) -> list[str]:
+        if not value or any(not part.strip() for part in value):
+            raise ValueError("`command` must be a non-empty argv list.")
+        return value
+
+    @field_validator("cwd")
+    @classmethod
+    def _validate_cwd(cls, value: str) -> str:
+        return validate_repo_relative_path(value, "cwd", allow_dot=True)
+
+    @field_validator("runs")
+    @classmethod
+    def _validate_runs(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("`runs` must be >= 1.")
+        return value
+
+    @field_validator("warmup")
+    @classmethod
+    def _validate_warmup(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("`warmup` must be >= 0.")
+        return value
+
+    @field_validator("max_ms")
+    @classmethod
+    def _validate_max_ms(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
+            raise ValueError("`max_ms` must be > 0 (or null).")
+        return value
+
+
+class PerfConfig(BaseModel):
+    """Stage 4 performance budgets and baseline diffing (`[tool.hypragent.perf]`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    baseline_file: str = ".hypragent/perf-baseline.json"
+    import_budgets: list[ImportBudgetRule] = Field(default_factory=list)
+    benchmarks: list[PerfBenchmark] = Field(default_factory=list)
+    max_bundle_kb: float | None = None
+    max_bundle_gzip_kb: float | None = None
+    max_regression_pct: float = 20.0
+    min_regression_ms: float = 50.0
+
+    @field_validator("baseline_file")
+    @classmethod
+    def _validate_baseline_file(cls, value: str) -> str:
+        return validate_repo_relative_path(value, "baseline_file")
+
+    @field_validator("max_bundle_kb", "max_bundle_gzip_kb")
+    @classmethod
+    def _validate_bundle_cap(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
+            raise ValueError("Bundle size ceilings must be > 0 (or null).")
+        return value
+
+    @field_validator("max_regression_pct", "min_regression_ms")
+    @classmethod
+    def _validate_regression_thresholds(cls, value: float) -> float:
+        if value < 0:
+            raise ValueError("Regression thresholds must be >= 0.")
+        return value
+
+
+def default_enabled_skills() -> list[str]:
+    """Return the default bundled agent skills."""
+    return ["live-qa", "formal-verify", "perf-profile"]
+
+
+class SkillsConfig(BaseModel):
+    """Bundled portable agent skills settings under `[tool.hypragent.skills]`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_dir: str = ".agents/skills"
+    enabled: list[str] = Field(default_factory=default_enabled_skills)
+
+    @field_validator("target_dir")
+    @classmethod
+    def _validate_target_dir(cls, value: str) -> str:
+        return validate_repo_relative_path(value, "target_dir")
