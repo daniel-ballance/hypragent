@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .rumdl_cache/
+.hypragent/live/
 
 # OS / Editor local state
 .DS_Store

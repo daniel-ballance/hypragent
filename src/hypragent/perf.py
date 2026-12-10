@@ -24,8 +24,12 @@ from hypragent.config import (
     resolve_project_root,
 )
 from hypragent.diagnostics import CheckReport, Diagnostic
-from hypragent.fs import atomic_write_text, format_json, read_json_object
-from hypragent.gate import clean_subprocess_env
+from hypragent.fs import (
+    atomic_write_text,
+    clean_subprocess_env,
+    format_json,
+    read_json_object,
+)
 
 
 class ImportTimingEntry(BaseModel):

@@ -21,8 +21,7 @@ from hypragent.config import (
     validate_repo_relative_path,
 )
 from hypragent.diagnostics import CheckReport, Diagnostic
-from hypragent.fs import atomic_write_text
-from hypragent.gate import clean_subprocess_env
+from hypragent.fs import atomic_write_text, clean_subprocess_env
 
 _SPEC_SUFFIXES = (".tla", ".qnt", ".bend", ".lean")
 _HEADER_SCAN_LINES = 60

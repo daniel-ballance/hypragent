@@ -35,6 +35,7 @@ def render_gitignore(stacks: list[Stack]) -> str:
         ".pytest_cache/",
         ".ruff_cache/",
         ".rumdl_cache/",
+        ".hypragent/live/",
         "dist/",
         "build/",
     ]

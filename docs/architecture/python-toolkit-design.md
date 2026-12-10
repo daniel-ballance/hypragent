@@ -23,10 +23,12 @@ Each subcommand maps cleanly to one practice and plugs into the 5-stage [Deliver
 | `hypragent hygiene` | Stage 1 | **Implemented** | Downward-only ratchets (`file_loc`, `svelte_file_loc`, `test_file_loc`, `function_loc`, `nesting`, per-location `private_imports` with one-time `--baseline` and downward `--update-ratchet`), `forbid_imports` boundaries, `source_dirs`/flat-layout discovery, and test-hygiene bans (source-scraping & cross-test imports). |
 | `hypragent shims` | Stage 0 / 1 | **Implemented** | Live index of `SHIM(<pkg>):` tags across Python and TypeScript source roots; validates `Remove when:` notes, `_shims/` quarantine, and AST-verified `object.__setattr__` escape hatches. |
 | `hypragent deps` | Stage 0 | **Implemented** | Parses `uv.lock` and `pnpm-lock.yaml` (root importers + packages), joins direct, dev, and transitive shim-referenced packages against active `SHIM(<pkg>):` tags, and queries PyPI/npm latest GA releases (`--offline`, `--strict`). |
-| `hypragent gate` | Stage 1 | **Implemented** | Streaming Stage 1 runner executing the per-stack step registry (`ruff`, `ty`, `deptry`, `vulture`, `rumdl`, `pytest`, `cargo`, `pnpm`, `vscode check`, `hooks check`, `hygiene`, `shims`, `git diff --check`) with `[tool.hypragent.gate] skip`, `--sync`, `--fail-fast/--no-fail-fast`, and `--json`. |
-| `hypragent tests` | Stage 1 | *Planned* | Extended test-signal audit: sleep-polling/determinism smells, per-test duration budgets, and scoped mutation checks on changed files. |
-| `hypragent verify` | Stage 2 | *Planned* | Source-revision sync-drift checker (`Synced to commit <sha>` headers) and pinned deterministic TLA+/TLC, Quint, and proof runners. |
-| `hypragent perf` | Stage 4 | *Planned* | `-X importtime` forbidden-eager-import gate, CLI cold-start timings, scaling linearity checks, and dual-threshold JSON baseline diffing. |
+| `hypragent gate` | Stages 0–4 | **Implemented** | Streaming ordered pipeline runner (`--from-stage`, `--through`, `--full`) executing Stage 0 (`deps`), Stage 1 (`ruff`, `ty`, `deptry`, `vulture`, `rumdl`, `pytest`, `cargo`, `pnpm`, `vscode check`, `hooks check`, `hygiene`, `shims`, `tests`, `git diff --check`), Stage 2 (`verify`), Stage 3 (`live`), and Stage 4 (`perf`) with `[tool.hypragent.gate] skip`, `--sync`, `--fail-fast/--no-fail-fast`, and `--json`. |
+| `hypragent tests` | Stage 1 | **Implemented** | Deterministic test-signal audit: catches bare `time.sleep`/`asyncio.sleep`/`anyio.sleep`/`setTimeout` sync smells, Python `inspect.getsource` & `src/` source-scraping, and optional `--durations` slow-test outliers (`max_test_duration_ms`). |
+| `hypragent verify` | Stage 2 | **Implemented** | Model-to-source sync-drift checker (`Covers:` + `Synced-To: <sha>` across committed & uncommitted diffs), thin checker dispatch (`TLA+`/`Quint`/`Bend`/`Lean`/property harnesses), isolated `--check-bite` mutation checks, and `--mark-synced` stamping. |
+| `hypragent live` | Stage 3 | **Implemented** | Deterministic live smoke runner for real CLIs, ephemeral loopback APIs/web servers (with readiness polling and process-group teardown), artifact capture (`.hypragent/live/`), and explicit honest `uncovered_layers` reporting. |
+| `hypragent perf` | Stage 4 | **Implemented** | Declarative `sys.modules` lazy-import budgets with automatic `-X importtime` culprit attribution, TypeScript `dist/` raw/gzip bundle ceilings, offline median benchmarks with dual-threshold baseline diffing (`--record-baseline`), and `--profile-imports`. |
+| `hypragent skills` | Stage 2–4 | **Implemented** | Bundled portable agent skills (`list`, `sync`, `check`) for adversarial live QA (`live-qa`), targeted formal verification (`formal-verify`), and measure-first profiling (`perf-profile`), with unmanaged-file protection and drift detection. |
 
 ## `hypragent init` Lifecycle
 
@@ -81,9 +83,32 @@ sync = true
 [tool.hypragent.commits]
 max_header_length = 100
 max_line_length = 100
-```
 
-*Planned future sections (not yet accepted by the strict schema):* `[tool.hypragent.lazy]`, `[tool.hypragent.tests]`, and `[tool.hypragent.verify]`.
+[tool.hypragent.tests]
+forbid_sleep = true
+forbid_source_scraping = true
+# max_test_duration_ms = 2000
+
+[tool.hypragent.verify]
+scan_dirs = ["specs", "formal", "models"]
+fail_on_uncommitted_drift = true
+# targets = [{ name = "lock", spec = "specs/lock.qnt", command = ["quint", "verify", "specs/lock.qnt"] }]
+
+[tool.hypragent.live]
+artifacts_dir = ".hypragent/live"
+# targets = [{ name = "health", kind = "api", command = ["uvicorn", "app:app", "--port", "{port}"], ready_url = "http://127.0.0.1:{port}/health" }]
+
+[tool.hypragent.perf]
+baseline_file = ".hypragent/perf-baseline.json"
+max_regression_pct = 20.0
+min_regression_ms = 50.0
+# import_budgets = [{ name = "leaf", import_module = "myapp", forbid = ["fastapi"] }]
+# benchmarks = [{ name = "version", command = ["uv", "run", "myapp", "version"], max_ms = 500.0 }]
+
+[tool.hypragent.skills]
+target_dir = ".agents/skills"
+enabled = ["live-qa", "formal-verify", "perf-profile"]
+```
 
 ## Complementary `.vscode/` Parity Blueprint
 
@@ -136,5 +161,5 @@ Key design rule: `hypragent vscode sync` owns a clean, predictable set of worksp
    Python and standalone/full-stack TypeScript bootstrapping (`lib`/`cli`/`api`, optional React/Svelte), JSONC-tolerant merges, Conventional Commits 1.0.0 engine, managed worktree-safe hooks, and `.vscode/` parity.
 2. **Vertical Slice 2 — Hygiene, Shims, Deps & Unified Stage 1 Gate (`hygiene`, `shims`, `deps`, `gate`) — *Shipped*:**
    Downward-only ratchets, AST complexity & boundary checks, `SHIM(<pkg>):` quarantine auditing, `uv.lock`/`pnpm-lock.yaml` + registry shim-join checks, unified Stage 1 step registry, and lazy modular `cli/` + `init/` subpackages.
-3. **Vertical Slice 3 — Extended Test Signal, Formal Verification & Perf (`tests`, `verify`, `perf`, portable `skills/`) — *Planned*:**
-   Antimicrobial test-timing/sleep checks, revision-backed TLA+/Quint sync verification, `-X importtime` + baseline benchmark diffing, and bundled agent playbooks.
+3. **Vertical Slice 3 — Test Signal, Formal Verification, Live Validation, Performance & Bundled Skills (`tests`, `verify`, `live`, `perf`, `skills`, `gate --full`) — *Shipped*:**
+   Sleep/source-scraping/duration test audits, `Covers:`/`Synced-To:` model drift + checker dispatch + isolated mutation-bite checks, deterministic Stage 3 CLI/loopback live smoke with honest `uncovered_layers` reporting, declarative `sys.modules`/`-X importtime`/bundle-size/dual-threshold perf gates, bundled portable agent skills, and unified Stage 0–4 pipeline execution.

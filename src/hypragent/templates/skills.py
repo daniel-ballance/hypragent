@@ -117,18 +117,19 @@ and never add proofs as ceremony over glue code.
 
 ## Prove the check can bite
 
-- After the first pass and after every revision, inject a deliberate bug in an
-  isolated temporary copy and confirm the check fails with the expected
-  violation.
+- Run `hypragent verify --check-bite` (or inject a deliberate bug in an isolated
+  temporary copy) after the first pass and after every revision to confirm the
+  check fails with the expected violation.
 - A check that has never been seen to fail is untrusted.
 
 ## Keep models in sync
 
 - Every artifact declares `Covers:` (the source files it models) and
   `Synced-To:` (the commit it was last reconciled against), and is listed under
-  `[tool.hypragent.verify]`.
-- When covered files change, audit the diff, reconcile the model from the real
-  code (never from the desired result), re-verify, then update `Synced-To:`.
+  `[tool.hypragent.verify]` or placed in `specs/`, `formal/`, or `models/`.
+- Run `hypragent verify` to catch drift automatically. When covered files
+  change, audit the diff, reconcile the model from the real code (never from the
+  desired result), re-verify, then run `hypragent verify --mark-synced`.
 - Never weaken an invariant or narrow a generator to turn a red check green. If
   the product promise changed, cite the design change; otherwise fix the code.
 """

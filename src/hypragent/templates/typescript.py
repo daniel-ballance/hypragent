@@ -16,6 +16,7 @@ def render_ts_gitignore() -> str:
         ".env",
         "coverage/",
         "*.tsbuildinfo",
+        ".hypragent/live/",
         "",
         "# OS / editor local state",
         ".DS_Store",

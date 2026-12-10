@@ -5,7 +5,7 @@ UV ?= uv
 PYTEST_ARGS ?=
 COMMIT_BASE ?=
 
-.PHONY: help sync hooks fmt test hygiene shims deps gate check check-commits
+.PHONY: help sync hooks fmt test hygiene shims tests deps verify live perf skills gate gate-full check check-commits
 
 ##@ General
 help: ## Show available targets
@@ -36,11 +36,29 @@ hygiene: ## Run Stage 1 architectural hygiene & ratchet check
 shims: ## Audit SHIM() tags and quarantine rules
 	$(UV) run hypragent shims
 
+tests: ## Audit test files for sleep sync and source scraping
+	$(UV) run hypragent tests
+
 deps: ## Inspect locked dependencies joined against active SHIM() tags
 	$(UV) run hypragent deps --offline
 
+verify: ## Run Stage 2 formal verification sync-drift & checker targets
+	$(UV) run hypragent verify
+
+live: ## Run Stage 3 deterministic live smoke targets
+	$(UV) run hypragent live
+
+perf: ## Run Stage 4 import budgets, bundle caps, and benchmark checks
+	$(UV) run hypragent perf
+
+skills: ## Sync bundled portable agent skills (.agents/skills/)
+	$(UV) run hypragent skills sync
+
 gate: ## Run the unified Stage 1 gate
 	$(UV) run hypragent gate
+
+gate-full: ## Run the full Stage 0 -> 4 ordered verification pipeline
+	$(UV) run hypragent gate --full
 
 check-commits: ## Validate commits since merge-base with target branch
 	$(UV) run hypragent commits check --range $(if $(COMMIT_BASE),--base "$(COMMIT_BASE)")
@@ -57,4 +75,5 @@ check: ## Run full Stage 1 verification gate
 	$(UV) run hypragent hooks check
 	$(UV) run hypragent hygiene
 	$(UV) run hypragent shims
+	$(UV) run hypragent tests
 	git diff --check

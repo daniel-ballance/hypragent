@@ -16,6 +16,11 @@ _FORBIDDEN_ON_CLI_HELP = (
     "tomlkit",
     "hypragent.init",
     "hypragent.templates",
+    "hypragent.tests_audit",
+    "hypragent.verify",
+    "hypragent.live",
+    "hypragent.perf",
+    "hypragent.skills",
 )
 
 

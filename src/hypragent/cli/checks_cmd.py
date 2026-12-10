@@ -134,7 +134,7 @@ def deps_cmd(
 
 
 def _print_gate_step(outcome: StepOutcome, idx: int, total: int) -> None:
-    counter = escape(f"[{idx}/{total}]")
+    counter = escape(f"[S{outcome.stage} {idx}/{total}]")
     if outcome.ok:
         console.print(
             f"[green]PASS[/green] {counter} {escape(outcome.name)} "
@@ -150,6 +150,34 @@ def _print_gate_step(outcome: StepOutcome, idx: int, total: int) -> None:
 
 def gate_cmd(
     path: Annotated[Path, typer.Argument(help="Target project directory.")] = Path("."),
+    from_stage: Annotated[
+        int,
+        typer.Option(
+            "--from-stage",
+            min=0,
+            max=4,
+            help=(
+                "First pipeline stage to run "
+                "(0=deps, 1=static/tests, 2=verify, 3=live, 4=perf)."
+            ),
+        ),
+    ] = 1,
+    through: Annotated[
+        int,
+        typer.Option(
+            "--through",
+            min=0,
+            max=4,
+            help="Last pipeline stage to run in strict order (default: 1).",
+        ),
+    ] = 1,
+    full: Annotated[
+        bool,
+        typer.Option(
+            "--full",
+            help="Run the full Stage 0 -> 4 verification pipeline.",
+        ),
+    ] = False,
     sync: Annotated[
         bool,
         typer.Option("--sync", help="Run `uv sync` / `pnpm install` before checks."),
@@ -165,16 +193,26 @@ def gate_cmd(
         bool, typer.Option("--json", help="Emit machine-readable JSON output.")
     ] = False,
 ) -> None:
-    """Run the unified Stage 1 verification gate for the configured stacks."""
+    """Run the unified Stage 0-4 verification gate for the configured stacks."""
     from hypragent.config import load_config
-    from hypragent.gate import run_stage1_gate
+    from hypragent.gate import run_pipeline_gate
+
+    start_stage = 0 if full else from_stage
+    end_stage = 4 if full else through
+    if start_stage > end_stage:
+        fail(
+            f"`--from-stage` ({start_stage}) cannot exceed `--through` ({end_stage}).",
+            as_json=as_json,
+        )
 
     root = require_existing_dir(path, as_json=as_json)
     try:
         config = load_config(root)
-        result = run_stage1_gate(
+        result = run_pipeline_gate(
             root,
             config,
+            from_stage=start_stage,
+            through_stage=end_stage,
             include_sync=sync,
             fail_fast=fail_fast,
             on_step_done=None if as_json else _print_gate_step,

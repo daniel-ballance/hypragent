@@ -145,3 +145,11 @@ def read_json_object(path: Path) -> dict[str, object]:
 def format_json(data: dict[str, object]) -> str:
     """Serialize a JSON object with 2-space indent, UTF-8 preserved, and LF ending."""
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def clean_subprocess_env() -> dict[str, str]:
+    """Strip outer virtualenv/project vars so inner `uv` targets the target repo."""
+    env = dict(os.environ)
+    env.pop("VIRTUAL_ENV", None)
+    env.pop("UV_PROJECT", None)
+    return env

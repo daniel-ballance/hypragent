@@ -401,6 +401,7 @@ def test_python_314_templates_omit_future_annotations(tmp_path: Path) -> None:
             verify=False,
         )
     )
+    # ALLOW_SOURCE_READ: inspects scaffolded project output in tmp_path.
     assert "from __future__ import annotations" in (
         py312 / "src/compat_cli/cli.py"
     ).read_text(encoding="utf-8")

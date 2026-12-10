@@ -101,3 +101,44 @@ stacks = ["python"]
 
 [tool.hypragent.vscode]
 sync = true
+
+[[tool.hypragent.live.targets]]
+name = "cli-version"
+kind = "cli"
+command = ["uv", "run", "hypragent", "version"]
+expect_stdout = "hypragent 0.1.0"
+tier = "tier2"
+uncovered_layers = [
+    "Isolated outside-checkout installation via uv tool install (run separately).",
+]
+
+[tool.hypragent.perf]
+
+[[tool.hypragent.perf.import_budgets]]
+name = "leaf-import"
+import_module = "hypragent"
+forbid = ["typer", "rich", "pydantic", "tomlkit"]
+
+[[tool.hypragent.perf.import_budgets]]
+name = "cli-help"
+cli_callable = "hypragent.cli:app"
+cli_args = ["--help"]
+forbid = [
+    "pydantic",
+    "pydantic_core",
+    "tomlkit",
+    "hypragent.init",
+    "hypragent.templates",
+    "hypragent.tests_audit",
+    "hypragent.verify",
+    "hypragent.live",
+    "hypragent.perf",
+    "hypragent.skills",
+]
+
+[[tool.hypragent.perf.benchmarks]]
+name = "cli-version"
+command = ["uv", "run", "hypragent", "version"]
+runs = 3
+warmup = 1
+max_ms = 2000.0

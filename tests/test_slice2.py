@@ -433,3 +433,36 @@ def test_gate_skip_config_and_streaming_callbacks(tmp_path: Path) -> None:
     assert len(started) == len(res.steps) >= 1
     assert finished[-1] == res.failed_step
     assert res.duration_ms >= 0
+
+
+def test_multistage_pipeline_gate_orders_stages_0_through_4_and_cli_lists_commands(
+    tmp_path: Path,
+) -> None:
+    from hypragent.gate import run_pipeline_gate
+    from hypragent.steps import pipeline_steps
+
+    cfg = HypragentConfig(stacks=["python"])
+    steps = pipeline_steps(cfg, from_stage=0, through_stage=4)
+    assert steps[0].stage == 0
+    assert steps[0].name == "deps"
+    assert [s.stage for s in steps[-3:]] == [2, 3, 4]
+    assert [s.name for s in steps[-3:]] == ["verify", "live", "perf"]
+    assert any(s.stage == 1 and s.name == "tests" for s in steps)
+
+    # Stages 2..4 on a minimal project with no targets configured pass cleanly.
+    res = run_pipeline_gate(tmp_path, cfg, from_stage=2, through_stage=4)
+    assert res.ok
+    assert (res.from_stage, res.through_stage) == (2, 4)
+    assert [s.name for s in res.steps] == ["verify", "live", "perf"]
+
+    # Root CLI exposes all Stage 0-4 subcommands cleanly.
+    help_res = runner.invoke(app, ["--help"])
+    assert help_res.exit_code == 0
+    for cmd in ("tests", "verify", "live", "perf", "skills", "gate", "deps", "hygiene"):
+        assert cmd in help_res.stdout
+
+    # Invalid stage ordering exits 2 cleanly.
+    bad = runner.invoke(
+        app, ["gate", str(tmp_path), "--from-stage", "3", "--through", "1"]
+    )
+    assert bad.exit_code == 2

@@ -24,14 +24,18 @@ hypragent init my-app --profile api --with typescript --web-framework svelte
 # Preview brownfield adoption safely with unified diffs (no files modified)
 hypragent init . --dry-run
 
-# Baseline legacy size/complexity debt once, then run the full Stage 1 gate
+# Baseline legacy size/complexity debt once, then run Stage 1 or full Stage 0-4 gate
 hypragent hygiene --baseline
 hypragent gate
+hypragent gate --full
+
+# Sync bundled portable agent skills (live-qa, formal-verify, perf-profile)
+hypragent skills sync
 ```
 
-Implemented commands: `init`, `vscode (sync|check)`, `hooks (sync|check)`, `commits (check|prepare)`, `hygiene` (`--baseline` / `--update-ratchet`), `shims`, `deps` (`--offline` / `--strict`), `gate`, and `version`. All check commands support `--json`.
+Implemented commands across all 5 stages: `init`, `vscode (sync|check)`, `hooks (sync|check)`, `commits (check|prepare)`, `deps` (`--offline` / `--strict`), `hygiene` (`--baseline` / `--update-ratchet`), `shims`, `tests` (`--durations`), `verify` (`--drift-only` / `--check-bite` / `--mark-synced`), `live` (`--target`), `perf` (`--record-baseline` / `--profile-imports`), `skills (list|sync|check)`, `gate` (`--from-stage` / `--through` / `--full`), and `version`. All check commands support `--json`.
 
-Configure per-project stacks, caps, boundaries, commit policy, custom `source_dirs`, or skipped gate steps (`[tool.hypragent.gate] skip = [...]`) in `pyproject.toml` or `package.json["hypragent"]`.
+Configure per-project stacks, caps, boundaries, commit policy, `source_dirs`, skipped gate steps (`[tool.hypragent.gate]`), and Stage 1–4 targets (`tests`, `verify`, `live`, `perf`, `skills`) in `pyproject.toml` or `package.json["hypragent"]`.
 
 ## Thesis
 
@@ -47,7 +51,7 @@ Language-agnostic principles come first, paired with language-specific golden st
 
 - **Doctrine**
   - [Philosophy](docs/philosophy.md) — Boring code, deterministic signal, KISS/DRY/YAGNI, "add by subtracting", and cozy defaults (the Rule of Two).
-- **Practices** *(Stage 0–1 enforced by CLI; Stage 2–4 currently engineering guidance / planned automation)*
+- **Practices** *(Enforced across Stages 0–4 by the CLI and bundled agent skills)*
   - [Architecture & Hygiene](docs/practices/architecture-and-hygiene.md) — Strict static configs, anti-monolith boundaries, dead code removal, encapsulation, and downward-only debt ratchets.
   - [Testing](docs/practices/testing.md) — Signal over volume; antimicrobial to test bloat, source-scraping, and flakiness.
   - [Dependencies & Shims](docs/practices/dependencies-and-shims.md) — Running the latest compatible releases and isolating workarounds so they can be retired cleanly.

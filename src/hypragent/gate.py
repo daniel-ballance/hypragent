@@ -1,8 +1,7 @@
-"""Stage 1 ordered verification gate powered by the unified step registry."""
+"""Ordered Stage 0-4 verification gate powered by the unified step registry."""
 
 from __future__ import annotations
 
-import os
 import subprocess
 import time
 from collections.abc import Callable
@@ -11,19 +10,35 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from hypragent.config import HypragentConfig, resolve_project_root
+from hypragent.deps import audit_dependencies
+from hypragent.diagnostics import Diagnostic
+from hypragent.fs import clean_subprocess_env
 from hypragent.hooks import check_hooks
 from hypragent.hygiene import check_hygiene
+from hypragent.live import run_live_validation
+from hypragent.perf import check_perf
 from hypragent.shims import check_shims
-from hypragent.steps import GateStep, stage1_steps
+from hypragent.steps import GateStep, pipeline_steps
+from hypragent.tests_audit import check_tests
+from hypragent.verify import check_verify
 from hypragent.vscode import check_vscode
+
+__all__ = [
+    "GateResult",
+    "StepOutcome",
+    "clean_subprocess_env",
+    "run_pipeline_gate",
+    "run_stage1_gate",
+]
 
 
 class StepOutcome(BaseModel):
-    """Outcome of executing one step in the Stage 1 gate."""
+    """Outcome of executing one step in the verification gate."""
 
     name: str
     ok: bool
     command: str
+    stage: int = 1
     output: str = ""
     duration_ms: int = 0
 
@@ -33,29 +48,34 @@ class GateResult(BaseModel):
 
     ok: bool
     stage: int = 1
+    from_stage: int = 1
+    through_stage: int = 1
     steps: list[StepOutcome] = Field(default_factory=list)
     failed_step: str | None = None
     duration_ms: int = 0
 
 
-def clean_subprocess_env() -> dict[str, str]:
-    """Strip outer virtualenv/project vars so inner `uv` targets the target repo."""
-    env = dict(os.environ)
-    env.pop("VIRTUAL_ENV", None)
-    env.pop("UV_PROJECT", None)
-    return env
-
-
-def _format_diagnostics(diagnostics: list[object]) -> str:
-    from hypragent.diagnostics import Diagnostic
-
+def _format_diagnostics(diagnostics: list[Diagnostic]) -> str:
     lines: list[str] = []
     for item in diagnostics:
-        if not isinstance(item, Diagnostic):
-            continue
         loc = f"{item.path}:{item.line}" if item.line is not None else (item.path or "")
         lines.append(f"[{item.rule}] {loc} {item.message}".strip())
     return "\n".join(lines)
+
+
+def _outcome_from_report(
+    step: GateStep,
+    *,
+    ok: bool,
+    output: str,
+) -> StepOutcome:
+    return StepOutcome(
+        name=step.name,
+        ok=ok,
+        command=step.shell_command(),
+        stage=step.stage,
+        output=output,
+    )
 
 
 def _run_in_process_check(
@@ -66,39 +86,34 @@ def _run_in_process_check(
     if not step.argv or step.argv[0] != "hypragent":
         return None
     sub = step.argv[1] if len(step.argv) > 1 else ""
+    if sub == "deps":
+        dep_report = audit_dependencies(project_root, config, offline=True, strict=True)
+        return _outcome_from_report(
+            step, ok=dep_report.ok, output="\n".join(dep_report.warnings)
+        )
     if sub == "vscode":
         drift = check_vscode(project_root, config)
-        return StepOutcome(
-            name=step.name,
-            ok=not drift,
-            command=step.shell_command(),
-            output="\n".join(drift),
-        )
+        return _outcome_from_report(step, ok=not drift, output="\n".join(drift))
     if sub == "hooks":
         drift = check_hooks(project_root, config)
-        return StepOutcome(
-            name=step.name,
-            ok=not drift,
-            command=step.shell_command(),
-            output="\n".join(drift),
-        )
-    if sub == "hygiene":
-        report = check_hygiene(project_root, config)
-        return StepOutcome(
-            name=step.name,
-            ok=report.ok,
-            command=step.shell_command(),
-            output=_format_diagnostics(list(report.diagnostics)),
-        )
-    if sub == "shims":
-        report = check_shims(project_root, config)
-        return StepOutcome(
-            name=step.name,
-            ok=report.ok,
-            command=step.shell_command(),
-            output=_format_diagnostics(list(report.diagnostics)),
-        )
-    return None
+        return _outcome_from_report(step, ok=not drift, output="\n".join(drift))
+    checkers = {
+        "hygiene": check_hygiene,
+        "shims": check_shims,
+        "tests": check_tests,
+        "verify": check_verify,
+        "live": run_live_validation,
+        "perf": check_perf,
+    }
+    runner_fn = checkers.get(sub)
+    if runner_fn is None:
+        return None
+    report = runner_fn(project_root, config)
+    return _outcome_from_report(
+        step,
+        ok=report.ok,
+        output=_format_diagnostics(report.diagnostics),
+    )
 
 
 def _run_shell_step(step: GateStep, project_root: Path) -> StepOutcome:
@@ -113,36 +128,29 @@ def _run_shell_step(step: GateStep, project_root: Path) -> StepOutcome:
             check=False,
         )
     except OSError as exc:
-        return StepOutcome(
-            name=step.name,
-            ok=False,
-            command=step.shell_command(),
-            output=str(exc),
-        )
+        return _outcome_from_report(step, ok=False, output=str(exc))
     parts = [chunk.strip() for chunk in (proc.stdout, proc.stderr) if chunk.strip()]
-    return StepOutcome(
-        name=step.name,
-        ok=proc.returncode == 0,
-        command=step.shell_command(),
-        output="\n".join(parts),
-    )
+    return _outcome_from_report(step, ok=proc.returncode == 0, output="\n".join(parts))
 
 
-def run_stage1_gate(
+def run_pipeline_gate(
     project_root: Path,
     config: HypragentConfig,
     *,
+    from_stage: int = 1,
+    through_stage: int = 1,
     include_sync: bool = False,
     fail_fast: bool = True,
     on_step_start: Callable[[GateStep, int, int], None] | None = None,
     on_step_done: Callable[[StepOutcome, int, int], None] | None = None,
 ) -> GateResult:
-    """Execute the ordered Stage 1 verification gate for `project_root`."""
+    """Execute the ordered Stage `from_stage..through_stage` verification pipeline."""
     root = resolve_project_root(project_root)
-    steps = stage1_steps(
+    steps = pipeline_steps(
         config,
+        from_stage=from_stage,
+        through_stage=through_stage,
         include_sync=include_sync,
-        include_hypragent_checks=True,
         project_root=root,
     )
     total = len(steps)
@@ -171,8 +179,32 @@ def run_stage1_gate(
     total_ms = int((time.perf_counter() - gate_start) * 1000)
     return GateResult(
         ok=failed_step is None,
-        stage=1,
+        stage=through_stage,
+        from_stage=from_stage,
+        through_stage=through_stage,
         steps=outcomes,
         failed_step=failed_step,
         duration_ms=total_ms,
+    )
+
+
+def run_stage1_gate(
+    project_root: Path,
+    config: HypragentConfig,
+    *,
+    include_sync: bool = False,
+    fail_fast: bool = True,
+    on_step_start: Callable[[GateStep, int, int], None] | None = None,
+    on_step_done: Callable[[StepOutcome, int, int], None] | None = None,
+) -> GateResult:
+    """Execute the ordered Stage 1 verification gate for `project_root`."""
+    return run_pipeline_gate(
+        project_root,
+        config,
+        from_stage=1,
+        through_stage=1,
+        include_sync=include_sync,
+        fail_fast=fail_fast,
+        on_step_start=on_step_start,
+        on_step_done=on_step_done,
     )

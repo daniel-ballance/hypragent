@@ -19,7 +19,7 @@ from hypragent.config import (
     resolve_project_root,
 )
 from hypragent.diagnostics import CheckReport, Diagnostic
-from hypragent.gate import clean_subprocess_env
+from hypragent.fs import clean_subprocess_env
 
 _SLEEP = {"time.sleep", "asyncio.sleep", "anyio.sleep"}
 _INSPECT = {"inspect.getsource", "inspect.getsourcelines"}
@@ -123,28 +123,38 @@ def _python_checks(path: str, source: str, config: TestsConfig) -> list[Diagnost
         return [
             Diagnostic(rule="tests:syntax", path=path, line=exc.lineno, message=exc.msg)
         ]
-    escapes = {
-        token.start[0]
-        for token in tokenize.generate_tokens(io.StringIO(source).readline)
-        if token.type == tokenize.COMMENT and token.string.startswith("# ALLOW_SLEEP:")
-    }
+    sleep_escapes: set[int] = set()
+    source_escapes: set[int] = set()
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type != tokenize.COMMENT:
+            continue
+        if token.string.startswith("# ALLOW_SLEEP:"):
+            sleep_escapes.add(token.start[0])
+        elif token.string.startswith("# ALLOW_SOURCE_READ:"):
+            source_escapes.add(token.start[0])
     diagnostics: list[Diagnostic] = []
     for node, aliases in _calls_in_scope(tree, {}):
         name = _name(node.func, aliases)
         if (
             config.forbid_sleep
             and name in _SLEEP
-            and node.lineno not in escapes
-            and node.lineno - 1 not in escapes
+            and node.lineno not in sleep_escapes
+            and node.lineno - 1 not in sleep_escapes
         ):
             diagnostics.append(_finding("tests:sleep-sync", path, node.lineno))
-        if config.forbid_source_scraping and _scrapes_source(node, name, aliases):
+        if (
+            config.forbid_source_scraping
+            and _scrapes_source(node, name, aliases)
+            and node.lineno not in source_escapes
+            and node.lineno - 1 not in source_escapes
+        ):
             diagnostics.append(_finding("tests:source-scraping", path, node.lineno))
     return diagnostics
 
 
 def _ts_checks(path: str, source: str, config: TestsConfig) -> list[Diagnostic]:
-    escapes: set[int] = set()
+    sleep_escapes: set[int] = set()
+    source_escapes: set[int] = set()
     sleeps: set[int] = set()
     scrapes: set[int] = set()
     # Inherit the enclosing read/glob when its path uses nested calls.
@@ -158,7 +168,9 @@ def _ts_checks(path: str, source: str, config: TestsConfig) -> list[Diagnostic]:
         enclosing, start_line = contexts[-1]
         if value.startswith("/"):
             if value.startswith("// ALLOW_SLEEP:"):
-                escapes.add(line)
+                sleep_escapes.add(line)
+            elif value.startswith("// ALLOW_SOURCE_READ:"):
+                source_escapes.add(line)
             continue
         if value.endswith("("):
             name = value[:-1].rstrip()
@@ -184,11 +196,13 @@ def _ts_checks(path: str, source: str, config: TestsConfig) -> list[Diagnostic]:
     diagnostics = [
         _finding("tests:sleep-sync", path, n)
         for n in sorted(sleeps)
-        if config.forbid_sleep and n not in escapes and n - 1 not in escapes
+        if config.forbid_sleep and n not in sleep_escapes and n - 1 not in sleep_escapes
     ]
     if config.forbid_source_scraping:
         diagnostics.extend(
-            _finding("tests:source-scraping", path, n) for n in sorted(scrapes)
+            _finding("tests:source-scraping", path, n)
+            for n in sorted(scrapes)
+            if n not in source_escapes and n - 1 not in source_escapes
         )
     return diagnostics
 
