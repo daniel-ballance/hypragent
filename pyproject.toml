@@ -49,6 +49,9 @@ select = [
     "PLR0915",
     "PERF",
     "PIE",
+    "PT012",
+    "PT015",
+    "PT027",
     "PTH1",
     "S506",
     "S602",
@@ -70,6 +73,7 @@ max-complexity = 15
 "urllib.request".msg = "Use httpx2 (or httpx) for HTTP requests."
 "urllib3".msg = "Use httpx2 (or httpx) for HTTP requests."
 "unittest".msg = "Use pytest instead of unittest."
+"unittest.mock".msg = "Prefer real collaborators, tempdirs, or narrow fakes over unittest.mock."
 "yaml.load".msg = "Use yaml.safe_load only."
 
 [tool.ty.terminal]

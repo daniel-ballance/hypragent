@@ -7,7 +7,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    ValidationError,
+    field_validator,
+)
 
 from hypragent.fs import read_json_object
 from hypragent.stage_config import (
@@ -159,8 +166,8 @@ class CommitsConfig(BaseModel):
     require_lowercase_type: bool = True
     require_lowercase_scope: bool = True
     forbid_trailing_period: bool = True
-    max_header_length: int | None = 100
-    max_line_length: int | None = 100
+    max_header_length: StrictInt | None = 100
+    max_line_length: StrictInt | None = 100
     forbid_bare_breaking_change: bool = True
     forbid_mid_body_breaking_change: bool = True
     allow_autosquash_in_hook: bool = True
@@ -225,12 +232,12 @@ class CapsConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    file_loc: int = 650
-    svelte_file_loc: int = 700
-    test_file_loc: int = 750
-    function_loc: int = 120
-    nesting: int = 6
-    private_imports: int = 0
+    file_loc: StrictInt = 650
+    svelte_file_loc: StrictInt = 700
+    test_file_loc: StrictInt = 750
+    function_loc: StrictInt = 120
+    nesting: StrictInt = 6
+    private_imports: StrictInt = 0
 
     @field_validator("file_loc", "svelte_file_loc", "test_file_loc", "function_loc")
     @classmethod

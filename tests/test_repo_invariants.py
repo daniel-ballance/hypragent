@@ -119,3 +119,26 @@ def test_cli_check_commands_json_and_exit_code_contract(
     assert err_res.exit_code == 2, err_res.output
     err_payload = json.loads(err_res.stdout)
     assert err_payload["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["hygiene"],
+        ["shims"],
+        ["tests"],
+        ["deps", "--offline"],
+        ["verify"],
+        ["live"],
+        ["perf"],
+    ],
+)
+def test_cli_check_commands_escape_rich_markup_in_error_paths(
+    argv: list[str],
+    tmp_path: Path,
+) -> None:
+    """Error messages with `[markup]` brackets render literally without crashing."""
+    bracketed = tmp_path / "[red]missing[/red]"
+    res = runner.invoke(app, [*argv, str(bracketed)])
+    assert res.exit_code == 2, res.output
+    assert "[red]missing[/red]" in res.output

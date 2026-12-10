@@ -90,68 +90,16 @@ def render_agents_md(
     *,
     web_dir: str | None = None,
 ) -> str:
-    """Render a lean, high-signal starter `AGENTS.md`."""
-    layout_lines = [
-        f"- `src/{package_name}/__init__.py` — Leaf package entrypoint (lazy imports).",
-    ]
-    if profile == "cli":
-        layout_lines.append(
-            f"- `src/{package_name}/cli.py` — Typer + Rich CLI entrypoint."
-        )
-        layout_lines.append(
-            f"- `src/{package_name}/settings.py` — Centralized `pydantic-settings`."
-        )
-    elif profile == "api":
-        layout_lines.append(
-            f"- `src/{package_name}/api.py` — FastAPI application entrypoint."
-        )
-        layout_lines.append(
-            f"- `src/{package_name}/settings.py` — Centralized `pydantic-settings`."
-        )
-    if web_dir is not None:
-        layout_lines.append(
-            f"- `{web_dir}/` — Companion TypeScript package (`package.json`, "
-            "`tsconfig.json`, `vite.config.ts`)."
-        )
-    layout_lines.extend(
-        [
-            "- `tests/` — Fast, deterministic behavioral, startup, and property tests.",
-            (
-                "- `pyproject.toml` — Consolidated config (`uv`, `ruff`, `ty`, "
-                "`deptry`, `vulture`, `pytest`, `rumdl`, `hypragent`)."
-            ),
-            (
-                "- `.githooks/` — Managed Conventional Commits wrappers "
-                "(`hypragent hooks sync`)."
-            ),
-            (
-                "- `Makefile` — Shortcuts (`make sync`, `make hooks`, "
-                "`make fmt`, `make check`, `make check-commits`)."
-            ),
-            "- `.vscode/` — Workspace editor parity synced with `pyproject.toml`.",
-        ]
-    )
-    layout_block = "\n".join(layout_lines)
+    """Render a minimal, non-redundant starter `AGENTS.md`."""
+    _ = (project_name, package_name, profile)
+    web_note = f" (and `{web_dir}/package.json`)" if web_dir is not None else ""
     return (
         "# AGENTS.md\n\n"
-        f"Engineering orientation and hard invariants for `{project_name}`.\n\n"
-        "## Orientation\n\n"
-        f"{layout_block}\n\n"
-        "## Hard Invariants\n\n"
-        "1. **Boring, small modules:** Favor clarity, shallow nesting, and early "
-        "extraction over god-files.\n"
-        "2. **Consolidated config:** Keep tooling settings in `pyproject.toml` and "
-        "keep `.vscode/` synced.\n"
-        "3. **Conventional Commits:** Follow Conventional Commits 1.0.0 (types "
-        "and policy configured under `[tool.hypragent.commits]` in `pyproject.toml`), "
-        "enforced via `hypragent hooks sync` and `make check-commits`.\n"
-        "4. **Quarantine shims:** Isolate upstream library workarounds under "
-        "`_shims/<upstream>/` with `SHIM(<pkg>):` and `Remove when:` notes.\n"
-        "5. **Behavioral tests only:** Test observable behavior; never scrape `src/` "
-        "text, share cross-test imports, or synchronize with bare `sleep()`.\n"
-        "6. **Verify before finishing:** Run the commands below with zero warnings "
-        "or errors.\n\n"
-        "## Verification\n\n"
+        f"- Treat `pyproject.toml`{web_note}, `Makefile`, and `.vscode/` as the\n"
+        "  source of truth for config, boundaries, and editor parity.\n"
+        "- Follow Conventional Commits (`make check-commits`; hooks via\n"
+        "  `make hooks`).\n"
+        "- Verify changes before finishing:\n\n"
         "```bash\n"
         "make check\n"
         "make check-commits\n"

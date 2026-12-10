@@ -481,73 +481,15 @@ def render_ts_agents_md(
     profile: Profile = "lib",
     framework: WebFramework | None = None,
 ) -> str:
-    """Render a lean, 80-col wrapped starter `AGENTS.md` for TypeScript repos."""
-    layout_lines: list[str] = []
-    if framework == "react":
-        layout_lines.extend(
-            [
-                "- `src/main.tsx` & `src/App.tsx` — Thin React 19 UI shell.",
-                "- `src/lib/state.ts` — Pure TypeScript logic core (no DOM).",
-                "- `src/styles/tokens.css` — Minimal design tokens and reset.",
-            ]
-        )
-    elif framework == "svelte":
-        layout_lines.extend(
-            [
-                "- `src/main.ts` & `src/App.svelte` — Thin Svelte 5 UI shell.",
-                "- `src/lib/state.ts` — Pure TypeScript logic core (no DOM).",
-                "- `src/styles/tokens.css` — Minimal design tokens and reset.",
-                "- `svelte.config.js` — Svelte preprocessor configuration.",
-            ]
-        )
-    elif profile == "cli":
-        layout_lines.append("- `src/cli.ts` — Strictly typed Node CLI entrypoint.")
-    elif profile == "api":
-        layout_lines.extend(
-            [
-                "- `src/api.ts` — Strictly typed Hono HTTP routes.",
-                "- `src/server.ts` — Thin Node server entrypoint.",
-            ]
-        )
-    else:
-        layout_lines.extend(
-            [
-                "- `src/index.ts` — Public library entrypoint.",
-                "- `src/lib/state.ts` — Pure TypeScript domain logic.",
-            ]
-        )
-
-    layout_lines.extend(
-        [
-            "- `src/**/*.test.ts` — Behavioral and `fast-check` property tests.",
-            "- `package.json` — Scripts, deps, `knip`, and `hypragent` config.",
-            "- `tsconfig.json` — Strict TypeScript compiler settings.",
-            "- `vite.config.ts` — Unified Vite + Vitest configuration.",
-            "- `.githooks/` — Managed Conventional Commits wrappers.",
-            "- `Makefile` — Setup, format, check, and commit shortcuts.",
-            "- `.vscode/` — Editor parity synced with `package.json`.",
-        ]
-    )
-    layout_block = "\n".join(layout_lines)
+    """Render a minimal, 80-col wrapped starter `AGENTS.md` for TypeScript repos."""
+    _ = (project_name, profile, framework)
     return (
         "# AGENTS.md\n\n"
-        f"Engineering orientation and hard invariants for `{project_name}`.\n\n"
-        "## Orientation\n\n"
-        f"{layout_block}\n\n"
-        "## Hard Invariants\n\n"
-        "1. **Strict TypeScript:** Keep `strict`, `noUncheckedIndexedAccess`,\n"
-        "   and `verbatimModuleSyntax` enabled; avoid `any` and `@ts-ignore`.\n"
-        "2. **Boring, small modules:** Favor clarity, shallow nesting, and pure\n"
-        "   logic modules over god-files.\n"
-        "3. **Consolidated config:** Keep scripts, `knip`, and `hypragent` in\n"
-        "   `package.json`, Vitest in `vite.config.ts`, and `.vscode/` synced.\n"
-        "4. **Conventional Commits:** Follow Conventional Commits 1.0.0 (policy\n"
-        '   under `"hypragent.commits"` in `package.json`), enforced via\n'
-        "   `hypragent hooks sync` and `make check-commits`.\n"
-        "5. **Behavioral tests only:** Test observable behavior; never scrape\n"
-        "   `src/` text, share cross-test imports, or synchronize with sleep.\n"
-        "6. **Verify before finishing:** Run the commands below cleanly.\n\n"
-        "## Verification\n\n"
+        "- Treat `package.json`, `tsconfig.json`, `vite.config.ts`, `Makefile`,\n"
+        "  and `.vscode/` as the source of truth for config and checks.\n"
+        "- Follow Conventional Commits (`make check-commits`; hooks via\n"
+        "  `make hooks`).\n"
+        "- Verify changes before finishing:\n\n"
         "```bash\n"
         "make check\n"
         "make check-commits\n"

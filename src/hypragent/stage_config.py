@@ -5,7 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 LiveTargetKind = Literal["cli", "api", "web", "command"]
 LiveTier = Literal["tier1", "tier2"]
@@ -48,7 +55,7 @@ class TestsConfig(BaseModel):
 
     forbid_sleep: bool = True
     forbid_source_scraping: bool = True
-    max_test_duration_ms: int | None = None
+    max_test_duration_ms: StrictInt | None = None
 
     @field_validator("max_test_duration_ms")
     @classmethod
@@ -67,7 +74,7 @@ class VerifyTarget(BaseModel):
     spec: str
     covers: list[str] = Field(default_factory=list)
     command: list[str] = Field(default_factory=list)
-    timeout_seconds: int = 120
+    timeout_seconds: StrictInt = 120
 
     @field_validator("name")
     @classmethod
@@ -120,9 +127,9 @@ class LiveSmokeTarget(BaseModel):
     command: list[str]
     cwd: str = "."
     ready_url: str | None = None
-    expect_status: int = 200
+    expect_status: StrictInt = 200
     expect_stdout: str | None = None
-    timeout_seconds: int = 30
+    timeout_seconds: StrictInt = 30
     tier: LiveTier = "tier2"
     uncovered_layers: list[str] = Field(default_factory=list)
 
@@ -228,9 +235,9 @@ class PerfBenchmark(BaseModel):
     name: str
     command: list[str]
     cwd: str = "."
-    runs: int = 5
-    warmup: int = 1
-    max_ms: float | None = None
+    runs: StrictInt = 5
+    warmup: StrictInt = 1
+    max_ms: float | None = Field(default=None, allow_inf_nan=False)
 
     @field_validator("name")
     @classmethod
@@ -282,10 +289,10 @@ class PerfConfig(BaseModel):
     baseline_file: str = ".hypragent/perf-baseline.json"
     import_budgets: list[ImportBudgetRule] = Field(default_factory=list)
     benchmarks: list[PerfBenchmark] = Field(default_factory=list)
-    max_bundle_kb: float | None = None
-    max_bundle_gzip_kb: float | None = None
-    max_regression_pct: float = 20.0
-    min_regression_ms: float = 50.0
+    max_bundle_kb: float | None = Field(default=None, allow_inf_nan=False)
+    max_bundle_gzip_kb: float | None = Field(default=None, allow_inf_nan=False)
+    max_regression_pct: float = Field(default=20.0, allow_inf_nan=False)
+    min_regression_ms: float = Field(default=50.0, allow_inf_nan=False)
 
     @field_validator("baseline_file")
     @classmethod

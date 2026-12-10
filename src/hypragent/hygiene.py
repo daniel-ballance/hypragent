@@ -412,6 +412,33 @@ def _apply_ratchet_mode(
     return diagnostics, summary
 
 
+def _append_private_import_diagnostics(
+    private_sites: list[tuple[str, int, str]],
+    config: HypragentConfig,
+    ratchet: RatchetState,
+    observed: RatchetState,
+    diagnostics: list[Diagnostic],
+) -> None:
+    private_count = len(private_sites)
+    if private_count > config.caps.private_imports:
+        observed.private_imports = private_count
+    private_limit = max(config.caps.private_imports, ratchet.private_imports)
+    if private_count <= private_limit:
+        return
+    diagnostics.extend(
+        Diagnostic(
+            rule="hygiene:private-imports",
+            path=site_path,
+            line=site_line,
+            message=(
+                f"Cross-module private import `{symbol}` "
+                f"({private_count} total, limit {private_limit})."
+            ),
+        )
+        for site_path, site_line, symbol in private_sites
+    )
+
+
 def check_hygiene(
     project_root: Path,
     config: HypragentConfig,
@@ -455,24 +482,9 @@ def check_hygiene(
     private_sites = _scan_hygiene_files(
         root, files, config, ratchet, diagnostics, observed
     )
-
-    private_count = len(private_sites)
-    if private_count > config.caps.private_imports:
-        observed.private_imports = private_count
-    private_limit = max(config.caps.private_imports, ratchet.private_imports)
-    if private_count > private_limit:
-        for site_path, site_line, symbol in private_sites:
-            diagnostics.append(
-                Diagnostic(
-                    rule="hygiene:private-imports",
-                    path=site_path,
-                    line=site_line,
-                    message=(
-                        f"Cross-module private import `{symbol}` "
-                        f"({private_count} total, limit {private_limit})."
-                    ),
-                )
-            )
+    _append_private_import_diagnostics(
+        private_sites, config, ratchet, observed, diagnostics
+    )
 
     diagnostics, summary = _apply_ratchet_mode(
         root,

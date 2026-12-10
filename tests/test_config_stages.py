@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from pydantic import ValidationError
 
 from hypragent.config import (
+    CapsConfig,
+    CommitsConfig,
     ImportBudgetRule,
     LiveConfig,
     LiveSmokeTarget,
@@ -186,3 +191,43 @@ def test_stage_config_rejects_path_traversal_and_invalid_rules() -> None:
         ImportBudgetRule(name="bad", cli_callable="not_a_callable", forbid=["typer"])
     with pytest.raises(ValueError, match="ready_url"):
         LiveSmokeTarget(name="api", kind="api", command=["uvicorn", "app:app"])
+
+
+@given(flag=st.booleans())
+def test_numeric_config_fields_reject_booleans(flag: bool) -> None:
+    """StrictInt fields never silently coerce `True`/`False` to `1`/`0`."""
+    with pytest.raises(ValidationError):
+        PerfBenchmark.model_validate(
+            {"name": "b", "command": ["echo", "ok"], "runs": flag}
+        )
+    with pytest.raises(ValidationError):
+        PerfBenchmark.model_validate(
+            {"name": "b", "command": ["echo", "ok"], "warmup": flag}
+        )
+    with pytest.raises(ValidationError):
+        CapsConfig.model_validate({"file_loc": flag})
+    with pytest.raises(ValidationError):
+        CommitsConfig.model_validate({"max_header_length": flag})
+    with pytest.raises(ValidationError):
+        TestsConfig.model_validate({"max_test_duration_ms": flag})
+    with pytest.raises(ValidationError):
+        VerifyTarget.model_validate(
+            {"name": "v", "spec": "specs/a.qnt", "timeout_seconds": flag}
+        )
+
+
+@pytest.mark.parametrize("bad_float", [float("nan"), float("inf"), float("-inf")])
+def test_perf_float_thresholds_reject_non_finite_values(bad_float: float) -> None:
+    """Non-finite float thresholds cannot silently bypass perf comparisons."""
+    with pytest.raises(ValidationError):
+        PerfBenchmark.model_validate(
+            {"name": "b", "command": ["echo", "ok"], "max_ms": bad_float}
+        )
+    for field in (
+        "max_bundle_kb",
+        "max_bundle_gzip_kb",
+        "max_regression_pct",
+        "min_regression_ms",
+    ):
+        with pytest.raises(ValidationError):
+            PerfConfig.model_validate({field: bad_float})
