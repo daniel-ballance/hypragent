@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import json
 import os
 import re
 import shlex
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from hypragent.config import (
     HypragentConfig,
+    LiveHttpMethod,
     LiveSmokeTarget,
     LiveTargetKind,
     LiveTier,
@@ -162,7 +164,13 @@ def _reserve_loopback_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _http_get(url: str, timeout: float) -> tuple[int, str]:
+def _http_request(
+    url: str,
+    timeout: float,
+    *,
+    method: LiveHttpMethod = "GET",
+    request_json: dict[str, object] | list[object] | None = None,
+) -> tuple[int, str]:
     parts = urlsplit(url)
     connection_cls = (
         http.client.HTTPSConnection
@@ -172,7 +180,14 @@ def _http_get(url: str, timeout: float) -> tuple[int, str]:
     conn = connection_cls(parts.hostname or "127.0.0.1", parts.port, timeout=timeout)
     try:
         path = parts.path or "/"
-        conn.request("GET", f"{path}?{parts.query}" if parts.query else path)
+        target_path = f"{path}?{parts.query}" if parts.query else path
+        headers: dict[str, str] = {}
+        payload: bytes | None = None
+        if request_json is not None:
+            payload = json.dumps(request_json).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+            headers["Content-Length"] = str(len(payload))
+        conn.request(method, target_path, body=payload, headers=headers)
         response = conn.getresponse()
         body = response.read(_MAX_BODY_BYTES).decode("utf-8", errors="replace")
         return response.status, body
@@ -181,7 +196,12 @@ def _http_get(url: str, timeout: float) -> tuple[int, str]:
 
 
 def _await_response(
-    proc: subprocess.Popen[str], url: str, timeout_seconds: int
+    proc: subprocess.Popen[str],
+    url: str,
+    timeout_seconds: int,
+    *,
+    method: LiveHttpMethod = "GET",
+    request_json: dict[str, object] | list[object] | None = None,
 ) -> tuple[int, str] | _Failure:
     """Poll `url` until any HTTP response, server exit, or the deadline."""
     deadline = time.monotonic() + timeout_seconds
@@ -202,7 +222,12 @@ def _await_response(
                 f"(last error: {last_error}).",
             )
         try:
-            return _http_get(url, min(remaining, _MAX_ATTEMPT_SECONDS))
+            return _http_request(
+                url,
+                min(remaining, _MAX_ATTEMPT_SECONDS),
+                method=method,
+                request_json=request_json,
+            )
         except (OSError, http.client.HTTPException) as exc:
             last_error = str(exc) or type(exc).__name__
         waiter.wait(_POLL_INTERVAL_SECONDS)
@@ -263,7 +288,13 @@ def _probe_server(
     reader = threading.Thread(target=_drain, args=(proc, server_output), daemon=True)
     reader.start()
     try:
-        response = _await_response(proc, url, target.timeout_seconds)
+        response = _await_response(
+            proc,
+            url,
+            target.timeout_seconds,
+            method=target.method,
+            request_json=target.request_json,
+        )
     finally:
         _terminate_process_group(proc)
         reader.join(timeout=_TERMINATE_GRACE_SECONDS)
@@ -275,7 +306,10 @@ def _probe_server(
         return _Probe(command, f"$ {command}\n{server_log}", response)
 
     status, body = response
-    log = f"$ {command}\nGET {url} -> {status}\n--- response body ---\n{body}\n"
+    log = (
+        f"$ {command}\n{target.method} {url} -> {status}\n"
+        f"--- response body ---\n{body}\n"
+    )
     failure: _Failure | None = None
     if status != target.expect_status:
         failure = _Failure(

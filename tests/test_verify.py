@@ -248,3 +248,61 @@ def test_verify_runs_checker_commands_captures_failure_and_checks_bite(
     payload = json.loads(res.stdout)
     assert payload["ok"] is True
     assert payload["stage"] == 2
+
+
+def test_verify_check_bite_isolates_venv_pth_and_prefers_mutated_copy(
+    tmp_path: Path,
+) -> None:
+    """`--check-bite` sets UV_NO_SYNC/PYTHONPATH so host `.venv` stays intact."""
+    _init_git_repo(tmp_path)
+    src = tmp_path / "src" / "demo_pkg"
+    src.mkdir(parents=True)
+    (src / "__init__.py").write_text("", encoding="utf-8")
+    (src / "calc.py").write_text(
+        "def double(n: int) -> int:\n    return n * 2\n", encoding="utf-8"
+    )
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    spec = specs / "calc.py"
+    spec.write_text("# Covers: src/demo_pkg/calc.py\n", encoding="utf-8")
+    sha = _git_commit_all(tmp_path, "feat: add demo calc")
+    spec.write_text(
+        f"# Covers: src/demo_pkg/calc.py\n# Synced-To: {sha}\n", encoding="utf-8"
+    )
+    _git_commit_all(tmp_path, "docs: stamp calc spec")
+
+    # Simulate an editable `.venv` whose `.pth` points at the original `tmp_path/src`.
+    pth_file = tmp_path / ".venv" / "lib" / "site-packages" / "demo_pkg.pth"
+    pth_file.parent.mkdir(parents=True)
+    original_pth = str(tmp_path / "src") + "\n"
+    pth_file.write_text(original_pth, encoding="utf-8")
+
+    # Checker mimics a `.venv` editable install by appending `tmp_path/src` to sys.path
+    # AFTER PYTHONPATH; during bite check, PYTHONPATH must win and UV_NO_SYNC must be 1.
+    checker_code = (
+        "import os, pathlib, sys\n"
+        f"orig_src = {str(tmp_path / 'src')!r}\n"
+        "sys.path.append(orig_src)\n"
+        "if pathlib.Path.cwd().resolve() != pathlib.Path(orig_src).parent.resolve():\n"
+        "    assert os.environ.get('UV_NO_SYNC') == '1'\n"
+        "    assert os.environ.get('UV_OFFLINE') == '1'\n"
+        "from demo_pkg import calc\n"
+        "assert calc.double(4) == 8\n"
+    )
+    cfg = HypragentConfig(
+        verify=VerifyConfig(
+            targets=[
+                VerifyTarget(
+                    name="calc-law",
+                    spec="specs/calc.py",
+                    command=[sys.executable, "-c", checker_code],
+                )
+            ]
+        )
+    )
+    report = check_verify(tmp_path, cfg, check_bite=True)
+    assert report.ok, [d.message for d in report.diagnostics]
+    assert report.targets[0].checker_ok is True
+    assert report.targets[0].bite_checked is True
+    assert report.targets[0].bite_caught is True
+    assert pth_file.read_text(encoding="utf-8") == original_pth

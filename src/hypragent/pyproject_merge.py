@@ -37,7 +37,12 @@ _BASE_DEV_DEPS: tuple[str, ...] = (
 _PROFILE_DEPS: dict[Profile, tuple[str, ...]] = {
     "lib": (),
     "cli": ("pydantic-settings>=2.8.0", "rich>=14.0.0", "typer>=0.15.0"),
-    "api": ("fastapi>=0.115.0", "pydantic-settings>=2.8.0", "uvicorn>=0.34.0"),
+    "api": (
+        "fastapi>=0.115.0",
+        "pydantic>=2.10.0",
+        "pydantic-settings>=2.8.0",
+        "uvicorn>=0.34.0",
+    ),
 }
 
 _BANNED_APIS: dict[str, str] = {
@@ -488,7 +493,7 @@ def merge_pyproject_toml(
     dep_groups = _ensure_table(doc, "dependency-groups")
     dev_deps = list(_BASE_DEV_DEPS)
     if profile == "api":
-        dev_deps.append("httpx>=0.28.0")
+        dev_deps.append("httpx2>=2.18.0")
     _ensure_list_items(dep_groups, "dev", sorted(dev_deps), by_req=True)
 
     py_minor = infer_python_minor(raw_toml)

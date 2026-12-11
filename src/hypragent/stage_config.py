@@ -16,6 +16,7 @@ from pydantic import (
 
 LiveTargetKind = Literal["cli", "api", "web", "command"]
 LiveTier = Literal["tier1", "tier2"]
+LiveHttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 
 def validate_repo_relative_path(
@@ -127,6 +128,8 @@ class LiveSmokeTarget(BaseModel):
     command: list[str]
     cwd: str = "."
     ready_url: str | None = None
+    method: LiveHttpMethod = "GET"
+    request_json: dict[str, object] | list[object] | None = None
     expect_status: StrictInt = 200
     expect_stdout: str | None = None
     timeout_seconds: StrictInt = 30
@@ -162,11 +165,21 @@ class LiveSmokeTarget(BaseModel):
 
     @model_validator(mode="after")
     def _validate_server_target(self) -> LiveSmokeTarget:
-        if self.kind in {"api", "web"} and (
-            self.ready_url is None or not self.ready_url.strip()
-        ):
+        if self.kind in {"api", "web"}:
+            if self.ready_url is None or not self.ready_url.strip():
+                raise ValueError(
+                    f"`ready_url` is required for `{self.kind}` live target "
+                    f"`{self.name}`."
+                )
+            if self.method == "GET" and self.request_json is not None:
+                raise ValueError(
+                    f"`request_json` on live target `{self.name}` requires a "
+                    "non-GET HTTP `method` (e.g. `POST`)."
+                )
+        elif self.method != "GET" or self.request_json is not None:
             raise ValueError(
-                f"`ready_url` is required for `{self.kind}` live target `{self.name}`."
+                f"`method` and `request_json` are only supported for `api`/`web` "
+                f"live targets, not `{self.kind}` (`{self.name}`)."
             )
         return self
 

@@ -191,6 +191,31 @@ def test_stage_config_rejects_path_traversal_and_invalid_rules() -> None:
         ImportBudgetRule(name="bad", cli_callable="not_a_callable", forbid=["typer"])
     with pytest.raises(ValueError, match="ready_url"):
         LiveSmokeTarget(name="api", kind="api", command=["uvicorn", "app:app"])
+    with pytest.raises(ValueError, match="non-GET"):
+        LiveSmokeTarget(
+            name="api-get-body",
+            kind="api",
+            command=["uvicorn", "app:app"],
+            ready_url="http://127.0.0.1:{port}/health",
+            request_json={"a": 1},
+        )
+    with pytest.raises(ValueError, match="only supported for `api`/`web`"):
+        LiveSmokeTarget(
+            name="cli-post",
+            kind="cli",
+            command=["echo", "hi"],
+            method="POST",
+        )
+    post_target = LiveSmokeTarget(
+        name="api-post",
+        kind="api",
+        command=["uvicorn", "app:app"],
+        ready_url="http://127.0.0.1:{port}/items",
+        method="POST",
+        request_json={"entries": []},
+    )
+    assert post_target.method == "POST"
+    assert post_target.request_json == {"entries": []}
 
 
 @given(flag=st.booleans())
@@ -231,3 +256,20 @@ def test_perf_float_thresholds_reject_non_finite_values(bad_float: float) -> Non
     ):
         with pytest.raises(ValidationError):
             PerfConfig.model_validate({field: bad_float})
+
+
+def test_schema_cli_outputs_valid_hypragent_json_schema() -> None:
+    import json
+
+    from typer.testing import CliRunner
+
+    from hypragent.cli import app
+
+    res = CliRunner().invoke(app, ["schema"])
+    assert res.exit_code == 0, res.output
+    schema = json.loads(res.stdout)
+    assert schema["title"] == "HypragentConfig"
+    props = schema["properties"]
+    assert {"stacks", "boundaries", "verify", "live", "perf"}.issubset(props)
+    live_defs = schema["$defs"]["LiveSmokeTarget"]["properties"]
+    assert {"method", "request_json"}.issubset(live_defs)

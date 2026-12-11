@@ -1,4 +1,4 @@
-"""`hypragent hygiene`, `shims`, `deps`, and `gate` command registrations."""
+"""`hypragent hygiene`, `shims`, `deps`, `gate`, and `schema` commands."""
 
 from __future__ import annotations
 
@@ -241,9 +241,19 @@ def gate_cmd(
     raise typer.Exit(code=1)
 
 
+def schema_cmd() -> None:
+    """Print the JSON Schema for `[tool.hypragent]` / `package.json["hypragent"]`."""
+    import json
+
+    from hypragent.config import HypragentConfig
+
+    typer.echo(json.dumps(HypragentConfig.model_json_schema(), indent=2))
+
+
 def register_slice2_commands(app: typer.Typer) -> None:
-    """Attach `hygiene`, `shims`, `deps`, and `gate` commands to the root app."""
+    """Attach `hygiene`, `shims`, `deps`, `gate`, and `schema` commands."""
     app.command("hygiene")(hygiene_cmd)
     app.command("shims")(shims_cmd)
     app.command("deps")(deps_cmd)
     app.command("gate")(gate_cmd)
+    app.command("schema")(schema_cmd)

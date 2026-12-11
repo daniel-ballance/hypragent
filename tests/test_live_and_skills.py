@@ -58,6 +58,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        import json as _json
+
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length else b"{}"
+        payload = _json.loads(raw.decode("utf-8"))
+        if "entries" in payload:
+            status, resp = 200, {"count": len(payload["entries"])}
+        else:
+            status, resp = 422, {"error": "missing entries"}
+        body = _json.dumps(resp).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
 
 print("server starting", flush=True)
 http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
@@ -300,6 +317,39 @@ def test_api_target_polls_real_loopback_server_and_cleans_up(project: Path) -> N
     assert on_disk == report.model_dump()
     assert ".hypragent/live/report.json" in report.artifacts
     _assert_server_stopped(project, report)
+
+
+def test_api_target_supports_post_with_json_payload_and_error_status(
+    project: Path,
+) -> None:
+    ok_target = _api_target(
+        name="post-ok",
+        ready_url="http://127.0.0.1:{port}/summarize",
+        method="POST",
+        request_json={"entries": []},
+        expect_status=200,
+        expect_stdout='"count": 0',
+    )
+    ok_report = run_live_validation(project, _live_config(ok_target))
+    assert ok_report.ok, ok_report.diagnostics
+    assert ok_report.targets[0].status_code == 200
+    ok_log = (project / ".hypragent/live/post-ok.log").read_text(encoding="utf-8")
+    assert "POST http://127.0.0.1:" in ok_log
+    assert "-> 200" in ok_log
+    _assert_server_stopped(project, ok_report)
+
+    bad_target = _api_target(
+        name="post-422",
+        ready_url="http://127.0.0.1:{port}/summarize",
+        method="POST",
+        request_json={"bad": True},
+        expect_status=422,
+        expect_stdout="missing entries",
+    )
+    bad_report = run_live_validation(project, _live_config(bad_target))
+    assert bad_report.ok, bad_report.diagnostics
+    assert bad_report.targets[0].status_code == 422
+    _assert_server_stopped(project, bad_report)
 
 
 def test_api_status_and_body_mismatches_fail_and_still_stop_the_server(

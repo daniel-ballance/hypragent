@@ -20,6 +20,7 @@ from hypragent.fs import read_json_object
 from hypragent.stage_config import (
     ImportBudgetRule,
     LiveConfig,
+    LiveHttpMethod,
     LiveSmokeTarget,
     LiveTargetKind,
     LiveTier,
@@ -41,6 +42,7 @@ __all__ = [
     "HypragentConfig",
     "ImportBudgetRule",
     "LiveConfig",
+    "LiveHttpMethod",
     "LiveSmokeTarget",
     "LiveTargetKind",
     "LiveTier",

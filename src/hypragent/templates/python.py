@@ -16,11 +16,13 @@ def _ruff_call_line(indent: str, lhs: str, func: str, arg_expr: str) -> str:
     return f"{indent}{lhs}{func}(\n{indent}    {arg_expr}\n{indent})\n"
 
 
-def _ruff_from_import(module: str, symbol: str) -> str:
-    single = f"from {module} import {symbol}\n"
+def _ruff_from_import(module: str, *symbols: str) -> str:
+    joined = ", ".join(symbols)
+    single = f"from {module} import {joined}\n"
     if len(single.rstrip("\n")) <= 88:
         return single
-    return f"from {module} import (\n    {symbol},\n)\n"
+    body = "".join(f"    {sym},\n" for sym in symbols)
+    return f"from {module} import (\n{body})\n"
 
 
 def render_gitignore(stacks: list[Stack]) -> str:
@@ -245,12 +247,16 @@ def render_api_module(
     return (
         '"""HTTP API entrypoint."""\n\n'
         f"{_future_header(future_annotations)}"
-        "from fastapi import FastAPI\n\n"
+        "from fastapi import FastAPI\n"
+        "from pydantic import BaseModel\n\n"
         f"{app_stmt}\n\n"
+        "class HealthResponse(BaseModel):\n"
+        '    """Liveness probe response."""\n\n'
+        "    status: str\n\n\n"
         '@app.get("/health")\n'
-        "def health() -> dict[str, str]:\n"
+        "def health() -> HealthResponse:\n"
         '    """Return liveness status."""\n'
-        '    return {"status": "ok"}\n'
+        '    return HealthResponse(status="ok")\n'
     )
 
 
@@ -300,13 +306,14 @@ def render_smoke_test(
             "from fastapi.testclient import TestClient\n"
             "from hypothesis import given\n"
             "from hypothesis import strategies as st\n\n"
-            f"{_ruff_from_import(f'{package_name}.api', 'app')}"
+            f"{_ruff_from_import(f'{package_name}.api', 'HealthResponse', 'app')}"
             f"{_ruff_from_import(f'{package_name}.settings', 'load_settings')}\n"
             "client = TestClient(app)\n\n\n"
             "def test_health_endpoint_returns_ok() -> None:\n"
             '    response = client.get("/health")\n'
             "    assert response.status_code == 200\n"
-            '    assert response.json() == {"status": "ok"}\n'
+            "    payload = HealthResponse.model_validate(response.json())\n"
+            '    assert payload.status == "ok"\n'
             "    assert load_settings().debug is False\n\n\n"
             "@given(\n"
             '    slug=st.from_regex(r"[a-z0-9-]{1,20}", fullmatch=True).filter(\n'

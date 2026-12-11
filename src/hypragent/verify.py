@@ -189,12 +189,16 @@ def _run_checker_command(
     command: list[str],
     *,
     timeout_seconds: int,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[bool, str]:
+    env = clean_subprocess_env()
+    if extra_env is not None:
+        env.update(extra_env)
     try:
         proc = subprocess.run(
             command,
             cwd=cwd,
-            env=clean_subprocess_env(),
+            env=env,
             text=True,
             capture_output=True,
             timeout=timeout_seconds,
@@ -284,8 +288,21 @@ def _run_mutation_bite_check(
                 os.symlink(orig_env, copy_root / shared_env)
 
         (copy_root / rel_file).write_text(mutated_text, encoding="utf-8")
+        py_paths = [str(copy_root / "src")] if (copy_root / "src").is_dir() else []
+        py_paths.append(str(copy_root))
+        existing_py_path = os.environ.get("PYTHONPATH")
+        if existing_py_path is not None and existing_py_path != "":
+            py_paths.append(existing_py_path)
+        bite_env = {
+            "UV_NO_SYNC": "1",
+            "UV_OFFLINE": "1",
+            "PYTHONPATH": os.pathsep.join(py_paths),
+        }
         passed_when_mutated, detail = _run_checker_command(
-            copy_root, target.command, timeout_seconds=target.timeout_seconds
+            copy_root,
+            target.command,
+            timeout_seconds=target.timeout_seconds,
+            extra_env=bite_env,
         )
         return True, not passed_when_mutated, detail
 

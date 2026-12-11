@@ -486,7 +486,17 @@ def test_multistage_pipeline_gate_orders_stages_0_through_4_and_cli_lists_comman
     # Root CLI exposes all Stage 0-4 subcommands cleanly.
     help_res = runner.invoke(app, ["--help"])
     assert help_res.exit_code == 0
-    for cmd in ("tests", "verify", "live", "perf", "skills", "gate", "deps", "hygiene"):
+    for cmd in (
+        "tests",
+        "verify",
+        "live",
+        "perf",
+        "skills",
+        "schema",
+        "gate",
+        "deps",
+        "hygiene",
+    ):
         assert cmd in help_res.stdout
 
     # Invalid stage ordering exits 2 cleanly.

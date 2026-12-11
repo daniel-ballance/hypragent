@@ -268,10 +268,16 @@ def test_greenfield_api_with_db_seeds_api_and_sqlmodel(tmp_path: Path) -> None:
     assert not (target / ".github" / "workflows" / "ci.yml").exists()
 
     parsed = tomllib.loads((target / "pyproject.toml").read_text(encoding="utf-8"))
+    from hypragent.templates.python import render_api_module
+
     deps = parsed["project"]["dependencies"]
     assert any(d.startswith("fastapi") for d in deps)
+    assert any(d.startswith("pydantic>=") for d in deps)
     assert any(d.startswith("sqlmodel") for d in deps)
-    assert any(d.startswith("httpx") for d in parsed["dependency-groups"]["dev"])
+    assert any(d.startswith("httpx2") for d in parsed["dependency-groups"]["dev"])
+    rendered_api = render_api_module("cozy-api")
+    assert "from pydantic import BaseModel" in rendered_api
+    assert "class HealthResponse(BaseModel):" in rendered_api
     assert parsed["tool"]["hypragent"]["live"]["targets"][0]["name"] == "api-health"
     assert parsed["tool"]["hypragent"]["perf"]["import_budgets"][0]["forbid"] == [
         "fastapi",
