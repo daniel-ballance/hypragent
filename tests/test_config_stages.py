@@ -15,7 +15,6 @@ from hypragent.config import (
     LiveSmokeTarget,
     PerfBenchmark,
     PerfConfig,
-    SkillsConfig,
     TestsConfig,
     VerifyConfig,
     VerifyTarget,
@@ -85,10 +84,6 @@ cwd = "."
 runs = 3
 warmup = 1
 max_ms = 500.0
-
-[tool.hypragent.skills]
-target_dir = ".agents/skills"
-enabled = ["live-qa", "formal-verify", "perf-profile"]
 """
     cfg = parse_pyproject_config(raw, "pyproject.toml")
     assert cfg.tests.forbid_sleep is True
@@ -174,11 +169,6 @@ enabled = ["live-qa", "formal-verify", "perf-profile"]
         max_bundle_gzip_kb=80.0,
         max_regression_pct=15.0,
         min_regression_ms=40.0,
-    )
-
-    assert cfg.skills == SkillsConfig(
-        target_dir=".agents/skills",
-        enabled=["live-qa", "formal-verify", "perf-profile"],
     )
 
 

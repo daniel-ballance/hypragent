@@ -1,4 +1,4 @@
-"""Behavioral tests for Stage 3 live validation and bundled agent skills."""
+"""Behavioral tests for Stage 3 live validation (`hypragent live`)."""
 
 from __future__ import annotations
 
@@ -15,34 +15,25 @@ import tomlkit
 import typer
 from typer.testing import CliRunner
 
-from hypragent.cli.live_skills_cmd import register_live_and_skills_commands
-from hypragent.config import (
-    HypragentConfig,
-    LiveConfig,
-    LiveSmokeTarget,
-    SkillsConfig,
-)
+from hypragent.cli.live_cmd import register_live_command
+from hypragent.config import HypragentConfig, LiveConfig, LiveSmokeTarget
 from hypragent.live import (
     DEFAULT_TIER2_GAP,
     NO_TARGETS_SUMMARY,
     LiveReport,
     run_live_validation,
 )
-from hypragent.skills import (
-    check_skills,
-    is_managed_skill,
-    plan_skills_sync,
-    sync_skills,
-)
-from hypragent.templates.skills import (
-    BUNDLED_SKILLS,
-    MANAGED_SKILL_MARKER,
-    render_skill_markdown,
-)
 
 runner = CliRunner()
-local_app = typer.Typer()
-register_live_and_skills_commands(local_app)
+local_app = typer.Typer(add_completion=False)
+
+
+@local_app.callback()
+def _root() -> None:
+    pass
+
+
+register_live_command(local_app)
 
 _SERVER = """\
 import http.server, os, pathlib, sys
@@ -123,9 +114,6 @@ def _write_config(project: Path, section: dict[str, object]) -> None:
     )
 
 
-# --- Stage 3 live validation -------------------------------------------------
-
-
 def test_zero_targets_is_an_honest_ok_skip_without_artifacts(project: Path) -> None:
     report = run_live_validation(project, HypragentConfig())
     assert report.ok
@@ -160,7 +148,6 @@ def test_cli_target_passes_and_writes_log_and_report_artifacts(project: Path) ->
     assert outcome.status_code is None
     assert outcome.detail == ""
     assert "{artifacts_dir}" not in outcome.command
-    # Tier 1 with no declared gaps records none; nothing is invented.
     assert outcome.uncovered_layers == []
     assert report.uncovered_layers == []
 
@@ -391,165 +378,7 @@ def test_server_that_exits_or_never_listens_fails_with_captured_log(
     assert all(o.status_code is None for o in report.targets)
     log = (project / ".hypragent/live/crashed.log").read_text(encoding="utf-8")
     assert "boom" in log
-    # The invalid URL is rejected before any server process is spawned.
     assert not (project / ".hypragent/live/server.pid").exists()
-
-
-# --- Bundled agent skills ----------------------------------------------------
-
-
-def test_bundled_skills_have_frontmatter_marker_and_cover_config_defaults() -> None:
-    assert set(HypragentConfig().skills.enabled) <= set(BUNDLED_SKILLS)
-    assert set(BUNDLED_SKILLS) == {"live-qa", "formal-verify", "perf-profile"}
-    for slug, skill in BUNDLED_SKILLS.items():
-        rendered = render_skill_markdown(slug)
-        lines = rendered.splitlines()
-        assert skill.slug == slug
-        assert lines[0] == "---"
-        assert lines[1] == f"name: hypragent-{slug}" == f"name: {skill.name}"
-        assert lines[2] == f"description: {skill.summary}"
-        # A bare `: ` would turn the plain YAML scalar into a nested mapping.
-        assert ": " not in skill.summary
-        assert lines[3] == "---"
-        assert lines[5] == MANAGED_SKILL_MARKER
-        assert lines[7].startswith("# ")
-        assert is_managed_skill(rendered)
-        assert rendered.endswith(skill.content)
-        assert rendered.endswith("\n")
-        assert not rendered.endswith("\n\n")
-    assert "pkill" in BUNDLED_SKILLS["live-qa"].content
-    assert "Synced-To:" in BUNDLED_SKILLS["formal-verify"].content
-    assert "hypragent perf" in BUNDLED_SKILLS["perf-profile"].content
-
-    with pytest.raises(ValueError, match="Unknown bundled skill: 'nope'"):
-        render_skill_markdown("nope")
-
-
-def test_bundled_skills_pass_rumdl_with_default_rules(tmp_path: Path) -> None:
-    for slug in BUNDLED_SKILLS:
-        target = tmp_path / slug / "SKILL.md"
-        target.parent.mkdir()
-        target.write_text(render_skill_markdown(slug), encoding="utf-8")
-    proc = subprocess.run(
-        ["uv", "run", "rumdl", "check", "--isolated", str(tmp_path)],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert f"{len(BUNDLED_SKILLS)} files" in proc.stdout
-
-
-def test_skills_sync_creates_checks_and_is_idempotent(project: Path) -> None:
-    config = HypragentConfig()
-    assert len(check_skills(project, config)) == 3
-
-    dry = sync_skills(project, config, dry_run=True)
-    assert [p.status for p in dry] == ["create", "create", "create"]
-    assert not (project / ".agents").exists()
-
-    plans = sync_skills(project, config)
-    assert [(p.slug, p.path, p.status) for p in plans] == [
-        ("live-qa", ".agents/skills/live-qa/SKILL.md", "create"),
-        ("formal-verify", ".agents/skills/formal-verify/SKILL.md", "create"),
-        ("perf-profile", ".agents/skills/perf-profile/SKILL.md", "create"),
-    ]
-    for plan in plans:
-        written = (project / plan.path).read_text(encoding="utf-8")
-        assert written == render_skill_markdown(plan.slug) == plan.content
-    assert check_skills(project, config) == []
-
-    again = sync_skills(project, config)
-    assert [p.status for p in again] == ["unchanged", "unchanged", "unchanged"]
-    assert all(p.drift_reasons == [] for p in again)
-
-
-def test_hand_edited_managed_skill_drifts_and_sync_restores_it(project: Path) -> None:
-    config = HypragentConfig(skills=SkillsConfig(target_dir="tools/skills"))
-    sync_skills(project, config)
-    skill = project / "tools" / "skills" / "live-qa" / "SKILL.md"
-    skill.write_text(
-        skill.read_text(encoding="utf-8") + "\nLocal tweak.\n", encoding="utf-8"
-    )
-
-    assert check_skills(project, config) == [
-        "tools/skills/live-qa/SKILL.md: skill content drifted from hypragent template"
-    ]
-    statuses = {p.slug: p.status for p in sync_skills(project, config)}
-    assert statuses == {
-        "live-qa": "update",
-        "formal-verify": "unchanged",
-        "perf-profile": "unchanged",
-    }
-    assert skill.read_text(encoding="utf-8") == render_skill_markdown("live-qa")
-    assert check_skills(project, config) == []
-
-
-def test_unmanaged_skill_conflicts_unless_forced(project: Path) -> None:
-    config = HypragentConfig(skills=SkillsConfig(enabled=["live-qa"]))
-    custom = project / ".agents" / "skills" / "live-qa" / "SKILL.md"
-    custom.parent.mkdir(parents=True)
-    custom.write_text("# My own live QA notes\n", encoding="utf-8")
-
-    plans = sync_skills(project, config)
-    assert [p.status for p in plans] == ["conflict"]
-    assert "--force" in plans[0].drift_reasons[0]
-    assert custom.read_text(encoding="utf-8") == "# My own live QA notes\n"
-    assert len(check_skills(project, config)) == 1
-
-    assert [p.status for p in plan_skills_sync(project, config, force=True)] == [
-        "update"
-    ]
-    forced = sync_skills(project, config, force=True)
-    assert [p.status for p in forced] == ["update"]
-    assert custom.read_text(encoding="utf-8") == render_skill_markdown("live-qa")
-    assert check_skills(project, config) == []
-
-
-def test_disabling_a_skill_removes_only_the_stale_managed_copy(project: Path) -> None:
-    sync_skills(project, HypragentConfig())
-    skills_dir = project / ".agents" / "skills"
-    custom = skills_dir / "house-rules" / "SKILL.md"
-    custom.parent.mkdir()
-    custom.write_text("# House rules\n", encoding="utf-8")
-    # A user-authored skill squatting on a disabled bundled slug is left alone.
-    perf = skills_dir / "perf-profile" / "SKILL.md"
-    perf.write_text("# My perf notes\n", encoding="utf-8")
-    keep = skills_dir / "formal-verify" / "notes.txt"
-    keep.write_text("user file\n", encoding="utf-8")
-
-    config = HypragentConfig(skills=SkillsConfig(enabled=[]))
-    assert check_skills(project, config) == [
-        ".agents/skills/formal-verify/SKILL.md: stale managed skill present but "
-        "not enabled in `[tool.hypragent.skills]`",
-        ".agents/skills/live-qa/SKILL.md: stale managed skill present but "
-        "not enabled in `[tool.hypragent.skills]`",
-    ]
-    dry = sync_skills(project, config, dry_run=True)
-    assert [(p.slug, p.status) for p in dry] == [
-        ("formal-verify", "remove"),
-        ("live-qa", "remove"),
-    ]
-    assert (skills_dir / "live-qa" / "SKILL.md").is_file()
-
-    sync_skills(project, config)
-    assert not (skills_dir / "live-qa").exists()
-    assert not (skills_dir / "formal-verify" / "SKILL.md").exists()
-    assert keep.read_text(encoding="utf-8") == "user file\n"
-    assert custom.read_text(encoding="utf-8") == "# House rules\n"
-    assert perf.read_text(encoding="utf-8") == "# My perf notes\n"
-    assert check_skills(project, config) == []
-    assert sync_skills(project, config) == []
-
-
-def test_unknown_enabled_skill_slug_is_rejected(project: Path) -> None:
-    config = HypragentConfig(skills=SkillsConfig(enabled=["live-qa", "nope"]))
-    with pytest.raises(ValueError, match="Unknown bundled skill"):
-        plan_skills_sync(project, config)
-    assert not (project / ".agents").exists()
-
-
-# --- CLI -----------------------------------------------------------------------
 
 
 def test_live_cli_reports_skip_pass_failure_and_unknown_target(project: Path) -> None:
@@ -621,83 +450,12 @@ def test_live_cli_resolves_project_root_from_a_subdirectory(project: Path) -> No
     assert not (nested / ".hypragent").exists()
 
 
-def test_skills_cli_list_sync_check_and_conflict_flow(project: Path) -> None:
-    res = runner.invoke(local_app, ["skills", "list", "--json"])
-    assert res.exit_code == 0, res.output
-    listed = json.loads(res.stdout)["skills"]
-    assert [s["slug"] for s in listed] == ["live-qa", "formal-verify", "perf-profile"]
-    assert all(s["name"] == f"hypragent-{s['slug']}" and s["summary"] for s in listed)
-    res = runner.invoke(local_app, ["skills", "list"])
-    assert res.exit_code == 0
-    assert "live-qa (hypragent-live-qa):" in res.output
-
-    res = runner.invoke(local_app, ["skills", "check", str(project)])
-    assert res.exit_code == 1
-    assert "DRIFT .agents/skills/live-qa/SKILL.md: file does not exist" in res.output
-
-    res = runner.invoke(local_app, ["skills", "sync", str(project), "--dry-run"])
-    assert res.exit_code == 0, res.output
-    assert ".agents/skills/live-qa/SKILL.md: would_create" in res.output
-    assert not (project / ".agents").exists()
-
-    res = runner.invoke(local_app, ["skills", "sync", str(project), "--json"])
-    assert res.exit_code == 0, res.output
-    payload = json.loads(res.stdout)
-    assert payload["ok"] is True
-    assert payload["dry_run"] is False
-    assert [f["status"] for f in payload["files"]] == ["create", "create", "create"]
-    res = runner.invoke(local_app, ["skills", "check", str(project)])
-    assert res.exit_code == 0, res.output
-    assert "in sync" in res.output
-
-    skill = project / ".agents" / "skills" / "perf-profile" / "SKILL.md"
-    skill.write_text("# Custom perf skill\n", encoding="utf-8")
-    res = runner.invoke(local_app, ["skills", "check", str(project), "--json"])
-    assert res.exit_code == 1
-    checked = json.loads(res.stdout)
-    assert checked["check"] == "skills"
-    assert checked["ok"] is False
-    assert [d["rule"] for d in checked["diagnostics"]] == ["skills:drift"]
-
-    res = runner.invoke(local_app, ["skills", "sync", str(project)])
-    assert res.exit_code == 1
-    assert ".agents/skills/perf-profile/SKILL.md: conflict" in res.output
-    assert "pass `--force` to replace" in res.output
-    assert skill.read_text(encoding="utf-8") == "# Custom perf skill\n"
-
-    res = runner.invoke(local_app, ["skills", "sync", str(project), "--force"])
-    assert res.exit_code == 0, res.output
-    assert ".agents/skills/perf-profile/SKILL.md: update" in res.output
-    assert skill.read_text(encoding="utf-8") == render_skill_markdown("perf-profile")
-
-
-def test_skills_cli_removes_disabled_skill_and_rejects_bad_config(
-    project: Path,
-) -> None:
-    assert runner.invoke(local_app, ["skills", "sync", str(project)]).exit_code == 0
-    _write_config(project, {"skills": {"enabled": ["live-qa"]}})
-    res = runner.invoke(local_app, ["skills", "sync", str(project)])
-    assert res.exit_code == 0, res.output
-    assert ".agents/skills/formal-verify/SKILL.md: remove" in res.output
-    assert sorted(p.name for p in (project / ".agents" / "skills").iterdir()) == [
-        "live-qa"
-    ]
-
-    _write_config(project, {"skills": {"enabled": ["nope"]}})
-    for command in ("sync", "check"):
-        res = runner.invoke(local_app, ["skills", command, str(project)])
-        assert res.exit_code == 2
-        assert "Unknown bundled skill" in res.output
-    res = runner.invoke(local_app, ["skills", "sync", str(project / "missing")])
-    assert res.exit_code == 2
-
-
 def test_command_module_keeps_heavy_imports_lazy() -> None:
     code = (
         "import json, sys, typer\n"
-        "from hypragent.cli.live_skills_cmd import register_live_and_skills_commands\n"
+        "from hypragent.cli.live_cmd import register_live_command\n"
         "app = typer.Typer()\n"
-        "register_live_and_skills_commands(app)\n"
+        "register_live_command(app)\n"
         "try:\n"
         "    app(['--help'])\n"
         "except SystemExit:\n"
@@ -711,7 +469,6 @@ def test_command_module_keeps_heavy_imports_lazy() -> None:
         "tomlkit",
         "hypragent.config",
         "hypragent.live",
-        "hypragent.skills",
         "hypragent.templates",
     )
     assert [mod for mod in forbidden if mod in loaded] == []

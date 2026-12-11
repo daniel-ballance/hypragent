@@ -10,7 +10,7 @@ from hypragent.cli.commits_cmd import commits_app
 from hypragent.cli.common import console
 from hypragent.cli.hooks_cmd import hooks_app
 from hypragent.cli.init_cmd import register_init_command
-from hypragent.cli.live_skills_cmd import register_live_and_skills_commands
+from hypragent.cli.live_cmd import register_live_command
 from hypragent.cli.perf_cmd import register_perf_and_tests_commands
 from hypragent.cli.verify_cmd import register_verify_command
 from hypragent.cli.vscode_cmd import vscode_app
@@ -39,6 +39,6 @@ register_init_command(app)
 register_slice2_commands(app)
 register_perf_and_tests_commands(app)
 register_verify_command(app)
-register_live_and_skills_commands(app)
+register_live_command(app)
 
 __all__ = ["app"]

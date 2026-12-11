@@ -26,7 +26,6 @@ from hypragent.stage_config import (
     LiveTier,
     PerfBenchmark,
     PerfConfig,
-    SkillsConfig,
     TestsConfig,
     VerifyConfig,
     VerifyTarget,
@@ -51,7 +50,6 @@ __all__ = [
     "PerfConfig",
     "Profile",
     "ShimsConfig",
-    "SkillsConfig",
     "Stack",
     "TestsConfig",
     "VSCodeConfig",
@@ -313,7 +311,6 @@ class HypragentConfig(BaseModel):
     verify: VerifyConfig = Field(default_factory=VerifyConfig)
     live: LiveConfig = Field(default_factory=LiveConfig)
     perf: PerfConfig = Field(default_factory=PerfConfig)
-    skills: SkillsConfig = Field(default_factory=SkillsConfig)
 
     @field_validator("stacks")
     @classmethod

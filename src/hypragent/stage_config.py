@@ -1,4 +1,4 @@
-"""Declarative config sub-models for Stages 1-4 checks and bundled skills."""
+"""Declarative config sub-models for Stages 1-4 checks."""
 
 from __future__ import annotations
 
@@ -325,22 +325,3 @@ class PerfConfig(BaseModel):
         if value < 0:
             raise ValueError("Regression thresholds must be >= 0.")
         return value
-
-
-def default_enabled_skills() -> list[str]:
-    """Return the default bundled agent skills."""
-    return ["live-qa", "formal-verify", "perf-profile"]
-
-
-class SkillsConfig(BaseModel):
-    """Bundled portable agent skills settings under `[tool.hypragent.skills]`."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    target_dir: str = ".agents/skills"
-    enabled: list[str] = Field(default_factory=default_enabled_skills)
-
-    @field_validator("target_dir")
-    @classmethod
-    def _validate_target_dir(cls, value: str) -> str:
-        return validate_repo_relative_path(value, "target_dir")

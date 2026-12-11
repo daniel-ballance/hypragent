@@ -491,7 +491,6 @@ def test_multistage_pipeline_gate_orders_stages_0_through_4_and_cli_lists_comman
         "verify",
         "live",
         "perf",
-        "skills",
         "schema",
         "gate",
         "deps",

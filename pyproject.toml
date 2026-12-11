@@ -123,7 +123,7 @@ forbid_imports = [
     { from = "src/hypragent/__init__.py", forbid = ["typer", "rich", "pydantic", "tomlkit"] },
     { from = "src/hypragent/diagnostics.py", forbid = ["typer", "rich", "tomlkit", "hypragent.cli", "hypragent.init", "hypragent.templates"] },
     { from = "src/hypragent/fs.py", forbid = ["typer", "rich", "pydantic", "tomlkit", "hypragent.cli", "hypragent.init", "hypragent.templates"] },
-    { from = "src/hypragent/templates", forbid = ["typer", "rich", "tomlkit", "hypragent.cli", "hypragent.init", "hypragent.gate", "hypragent.hygiene", "hypragent.shims", "hypragent.deps", "hypragent.tests_audit", "hypragent.verify", "hypragent.live", "hypragent.perf", "hypragent.skills"] },
+    { from = "src/hypragent/templates", forbid = ["typer", "rich", "tomlkit", "hypragent.cli", "hypragent.init", "hypragent.gate", "hypragent.hygiene", "hypragent.shims", "hypragent.deps", "hypragent.tests_audit", "hypragent.verify", "hypragent.live", "hypragent.perf"] },
 ]
 
 [tool.hypragent.tests]
@@ -172,7 +172,6 @@ forbid = [
     "hypragent.verify",
     "hypragent.live",
     "hypragent.perf",
-    "hypragent.skills",
 ]
 
 [[tool.hypragent.perf.import_budgets]]
@@ -199,7 +198,6 @@ forbid = [
     "hypragent.verify",
     "hypragent.live",
     "hypragent.perf",
-    "hypragent.skills",
 ]
 
 [[tool.hypragent.perf.benchmarks]]

@@ -5,7 +5,7 @@ UV ?= uv
 PYTEST_ARGS ?=
 COMMIT_BASE ?=
 
-.PHONY: help sync hooks fmt test hygiene shims tests deps verify live perf skills gate gate-full check check-commits
+.PHONY: help sync hooks fmt test hygiene shims tests deps verify live perf gate gate-full check check-commits
 
 ##@ General
 help: ## Show available targets
@@ -50,9 +50,6 @@ live: ## Run Stage 3 deterministic live smoke targets
 
 perf: ## Run Stage 4 import budgets, bundle caps, and benchmark checks
 	$(UV) run hypragent perf
-
-skills: ## Sync bundled portable agent skills (.agents/skills/)
-	$(UV) run hypragent skills sync
 
 gate: ## Run the unified Stage 1 gate
 	$(UV) run hypragent gate
