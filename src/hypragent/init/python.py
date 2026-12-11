@@ -375,6 +375,7 @@ def _prepare_pyproject_plan(
         index=effective_index,
         add_cli_script=True,
         source_roots=["src", "tests"],
+        seed_starter_stages=True,
     )
     return (
         PlannedWrite(pyproject_path, "pyproject.toml", merged_toml, "created"),

@@ -269,6 +269,7 @@ class BoundariesConfig(BaseModel):
     forbid_imports: list[ForbidImportRule] = Field(default_factory=list)
     forbid_source_scraping: bool = True
     forbid_cross_test_imports: bool = True
+    forbid_scattered_configs: bool = True
 
 
 class ShimsConfig(BaseModel):

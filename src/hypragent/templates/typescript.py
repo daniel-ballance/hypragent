@@ -323,11 +323,22 @@ def render_ts_api() -> str:
 def render_ts_server() -> str:
     """Render a thin Node server entrypoint for the Hono API."""
     return (
+        'import { parseArgs } from "node:util";\n'
         'import { serve } from "@hono/node-server";\n\n'
         'import { createApp } from "./api";\n\n'
-        'const port = Number(process.env["PORT"] ?? "3000");\n'
+        "const { values } = parseArgs({\n"
+        "  options: {\n"
+        '    host: { type: "string" },\n'
+        '    port: { type: "string" },\n'
+        "  },\n"
+        "});\n\n"
+        'const port = Number(values.port ?? process.env["PORT"] ?? "3000");\n'
+        'const hostname = values.host ?? process.env["HOST"];\n'
         "const app = createApp();\n\n"
-        "serve({ fetch: app.fetch, port });\n"
+        "serve("
+        "hostname === undefined ? { fetch: app.fetch, port } "
+        ": { fetch: app.fetch, hostname, port }"
+        ");\n"
     )
 
 
@@ -506,7 +517,7 @@ def render_ts_makefile(project_name: str) -> str:
         "HYPRAGENT ?= hypragent\n"
         "VITEST_ARGS ?=\n"
         "COMMIT_BASE ?=\n\n"
-        ".PHONY: help sync hooks fmt test check check-commits\n\n"
+        ".PHONY: help sync hooks fmt test check gate-full check-commits\n\n"
         "##@ General\n"
         "help: ## Show available targets\n"
         '\t@awk \'BEGIN {FS = ":.*##"; '
@@ -530,5 +541,7 @@ def render_ts_makefile(project_name: str) -> str:
         "\t$(HYPRAGENT) commits check --range "
         '$(if $(COMMIT_BASE),--base "$(COMMIT_BASE)")\n\n'
         "check: ## Run full Stage 1 verification gate\n"
-        "\t$(HYPRAGENT) gate\n"
+        "\t$(HYPRAGENT) gate\n\n"
+        "gate-full: ## Run full Stages 0-4 verification pipeline\n"
+        "\t$(HYPRAGENT) gate --full\n"
     )

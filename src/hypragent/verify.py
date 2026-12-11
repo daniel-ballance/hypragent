@@ -307,7 +307,23 @@ def _check_target_drift(
         )
         for missing in missing_covers
     )
-    if not covers or missing_covers:
+    if not covers:
+        diagnostics.append(
+            Diagnostic(
+                rule="verify:missing-covers",
+                path=target.spec,
+                message=(
+                    f"Target `{target.name}` declares no covered source files "
+                    "(`Covers:` header or `covers` config)."
+                ),
+                hint=(
+                    "Add a `Covers: <path>` header to the spec or set `covers` "
+                    "under `[tool.hypragent.verify.targets]`."
+                ),
+            )
+        )
+        return []
+    if missing_covers:
         return []
 
     if synced_to is None:

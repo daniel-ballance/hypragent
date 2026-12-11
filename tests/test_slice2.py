@@ -494,3 +494,65 @@ def test_multistage_pipeline_gate_orders_stages_0_through_4_and_cli_lists_comman
         app, ["gate", str(tmp_path), "--from-stage", "3", "--through", "1"]
     )
     assert bad.exit_code == 2
+
+
+def test_hygiene_flags_scattered_configs_and_persists_under_baseline(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "web" / "src").mkdir(parents=True)
+    (tmp_path / "web" / "src" / "index.ts").write_text(
+        "export const x = 1;\n", encoding="utf-8"
+    )
+    (tmp_path / "ruff.toml").write_text("line-length = 88\n", encoding="utf-8")
+    (tmp_path / "web" / "knip.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "pytest.ini").mkdir()  # directories are ignored
+    (tmp_path / ".flake8").symlink_to(tmp_path / "ruff.toml")  # symlinks ignored
+
+    cfg = HypragentConfig(stacks=["python", "typescript"], web_dir="web")
+    rep = check_hygiene(tmp_path, cfg)
+    assert not rep.ok
+    paths = [d.path for d in rep.diagnostics if d.rule == "hygiene:scattered-config"]
+    assert paths == ["ruff.toml", "web/knip.json"]
+
+    # Non-ratchetable: still fails under `--baseline`.
+    baselined = check_hygiene(tmp_path, cfg, baseline=True)
+    assert not baselined.ok
+    assert [
+        d.path for d in baselined.diagnostics if d.rule == "hygiene:scattered-config"
+    ] == ["ruff.toml", "web/knip.json"]
+
+    # Opt-out works cleanly.
+    opt_out = HypragentConfig(
+        stacks=["python", "typescript"],
+        web_dir="web",
+        boundaries=BoundariesConfig(forbid_scattered_configs=False),
+    )
+    assert check_hygiene(tmp_path, opt_out).ok
+
+
+def test_hygiene_matches_typescript_subpath_imports(tmp_path: Path) -> None:
+    lib_dir = tmp_path / "src" / "lib"
+    lib_dir.mkdir(parents=True)
+    (lib_dir / "state.ts").write_text(
+        'import { createRoot } from "react-dom/client";\n'
+        'import { writable } from "svelte/store";\n'
+        "export { createRoot, writable };\n",
+        encoding="utf-8",
+    )
+    cfg = HypragentConfig(
+        stacks=["typescript"],
+        boundaries=BoundariesConfig(
+            forbid_imports=[
+                ForbidImportRule.model_validate(
+                    {"from": "src/lib", "forbid": ["react", "react-dom", "svelte"]}
+                )
+            ]
+        ),
+    )
+    rep = check_hygiene(tmp_path, cfg)
+    assert not rep.ok
+    msgs = [d.message for d in rep.diagnostics if d.rule == "hygiene:forbid-import"]
+    assert any("react-dom/client" in m for m in msgs)
+    assert any("svelte/store" in m for m in msgs)

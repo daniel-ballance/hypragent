@@ -224,6 +224,23 @@ def test_greenfield_cli_init_composes_with_uv_and_is_idempotent(tmp_path: Path) 
     assert parsed["project"]["scripts"]["cool-cli"] == "cool_cli.cli:app"
     assert parsed["tool"]["deptry"]["known_first_party"] == ["cool_cli"]
     assert parsed["tool"]["vulture"]["min_confidence"] == 60
+    assert {"PIE", "PT012", "PTH1", "S602", "SLF", "T20"} <= set(
+        parsed["tool"]["ruff"]["lint"]["select"]
+    )
+    banned = parsed["tool"]["ruff"]["lint"]["flake8-tidy-imports"]["banned-api"]
+    assert "unittest.mock" in banned
+    assert "yaml.load" in banned
+    assert parsed["tool"]["hypragent"]["tests"]["max_test_duration_ms"] == 5000
+    assert parsed["tool"]["hypragent"]["boundaries"]["forbid_imports"][0]["from"] == (
+        "src/cool_cli"
+    )
+    assert parsed["tool"]["hypragent"]["live"]["targets"][0]["name"] == "cli-version"
+    assert parsed["tool"]["hypragent"]["perf"]["import_budgets"][0]["name"] == (
+        "leaf-import"
+    )
+    assert "\t$(HYPRAGENT) gate --full\n" in (target / "Makefile").read_text(
+        encoding="utf-8"
+    )
     assert check_vscode(target, load_config(target)) == []
 
     # Running init again acts as a no-op brownfield check.
@@ -255,6 +272,12 @@ def test_greenfield_api_with_db_seeds_api_and_sqlmodel(tmp_path: Path) -> None:
     assert any(d.startswith("fastapi") for d in deps)
     assert any(d.startswith("sqlmodel") for d in deps)
     assert any(d.startswith("httpx") for d in parsed["dependency-groups"]["dev"])
+    assert parsed["tool"]["hypragent"]["live"]["targets"][0]["name"] == "api-health"
+    assert parsed["tool"]["hypragent"]["perf"]["import_budgets"][0]["forbid"] == [
+        "fastapi",
+        "uvicorn",
+        "pydantic_settings",
+    ]
 
 
 def test_brownfield_init_handles_non_contiguous_tool_tables(tmp_path: Path) -> None:

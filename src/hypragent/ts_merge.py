@@ -146,7 +146,12 @@ def _default_scripts(
         {
             "fmt": f"oxfmt --write {targets}",
             "fmt:check": f"oxfmt --check {targets}",
-            "lint": f"oxlint --deny-warnings {lint_targets}",
+            "lint": (
+                "oxlint --deny-warnings "
+                "-D typescript/no-explicit-any "
+                "-D typescript/ban-ts-comment "
+                f"{lint_targets}"
+            ),
             "check": (
                 "svelte-check --tsconfig ./tsconfig.json"
                 if framework == "svelte"
@@ -193,6 +198,80 @@ def _desired_dependencies(
     if framework is None and profile == "api":
         return dict(_API_DEPS)
     return {}
+
+
+def _seed_ts_starter_stages(
+    hypr: dict[str, object],
+    *,
+    project_name: str,
+    profile: Profile,
+    framework: WebFramework | None,
+    source_dir: str,
+) -> None:
+    if framework in {"react", "svelte"}:
+        hypr.setdefault(
+            "boundaries",
+            {
+                "forbid_imports": [
+                    {
+                        "from": f"{source_dir}/lib",
+                        "forbid": ["react", "react-dom", "svelte"],
+                    }
+                ]
+            },
+        )
+        return
+    if profile == "api":
+        hypr.setdefault(
+            "boundaries",
+            {
+                "forbid_imports": [
+                    {
+                        "from": f"{source_dir}/api.ts",
+                        "forbid": ["@hono/node-server"],
+                    }
+                ]
+            },
+        )
+        hypr.setdefault(
+            "live",
+            {
+                "targets": [
+                    {
+                        "name": "api-health",
+                        "kind": "api",
+                        "command": [
+                            "node",
+                            "dist/server.js",
+                            "--host",
+                            "127.0.0.1",
+                            "--port",
+                            "{port}",
+                        ],
+                        "ready_url": "http://127.0.0.1:{port}/health",
+                        "expect_status": 200,
+                        "expect_stdout": '"status":"ok"',
+                        "tier": "tier2",
+                    }
+                ]
+            },
+        )
+    elif profile == "cli":
+        bin_cmd = unscoped_bin_name(project_name)
+        hypr.setdefault(
+            "live",
+            {
+                "targets": [
+                    {
+                        "name": "cli-version",
+                        "kind": "cli",
+                        "command": ["node", "dist/cli.js", "--version"],
+                        "expect_stdout": f"{bin_cmd} 0.1.0",
+                        "tier": "tier2",
+                    }
+                ]
+            },
+        )
 
 
 def _desired_dev_dependencies(
@@ -281,6 +360,14 @@ def merge_package_json(
             hypr.setdefault("web_framework", framework)
         hypr_vscode = _ensure_object(hypr, "vscode")
         hypr_vscode.setdefault("sync", True)
+        if is_new:
+            _seed_ts_starter_stages(
+                hypr,
+                project_name=project_name,
+                profile=profile,
+                framework=framework,
+                source_dir=source_dir,
+            )
 
     return format_json(data)
 

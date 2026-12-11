@@ -201,7 +201,10 @@ def test_greenfield_pure_typescript_lib_has_zero_framework_or_python_sprawl(
     assert "svelte" not in pkg["devDependencies"]
     assert pkg["scripts"]["check"] == "tsc --noEmit"
     assert pkg["scripts"]["fmt:check"] == "oxfmt --check src vite.config.ts"
-    assert pkg["scripts"]["lint"] == "oxlint --deny-warnings src vite.config.ts"
+    assert pkg["scripts"]["lint"] == (
+        "oxlint --deny-warnings -D typescript/no-explicit-any "
+        "-D typescript/ban-ts-comment src vite.config.ts"
+    )
     assert pkg["files"] == ["dist"]
     assert pkg["exports"]["."]["import"] == "./dist/index.js"
     assert pkg["exports"]["."]["types"] == "./dist/index.d.ts"
@@ -257,6 +260,7 @@ def test_greenfield_pure_typescript_cli_and_api_profiles(tmp_path: Path) -> None
     assert (cli_dir / "src" / "cli.test.ts").is_file()
     cli_pkg = json.loads((cli_dir / "package.json").read_text(encoding="utf-8"))
     assert cli_pkg["bin"] == {"ts-cli": "./dist/cli.js"}
+    assert cli_pkg["hypragent"]["live"]["targets"][0]["name"] == "cli-version"
     assert "#!/usr/bin/env node" in (cli_dir / "vite.config.ts").read_text(
         encoding="utf-8"
     )
@@ -277,6 +281,13 @@ def test_greenfield_pure_typescript_cli_and_api_profiles(tmp_path: Path) -> None
     api_pkg = json.loads((api_dir / "package.json").read_text(encoding="utf-8"))
     assert "hono" in api_pkg["dependencies"]
     assert "@hono/node-server" in api_pkg["dependencies"]
+    assert api_pkg["hypragent"]["live"]["targets"][0]["name"] == "api-health"
+    assert api_pkg["hypragent"]["boundaries"]["forbid_imports"][0]["from"] == (
+        "src/api.ts"
+    )
+    assert "\t$(HYPRAGENT) gate --full\n" in (api_dir / "Makefile").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_greenfield_optional_react_and_svelte_apps(tmp_path: Path) -> None:
@@ -296,6 +307,9 @@ def test_greenfield_optional_react_and_svelte_apps(tmp_path: Path) -> None:
     react_pkg = json.loads((react_dir / "package.json").read_text(encoding="utf-8"))
     assert react_pkg["scripts"]["check"] == "tsc --noEmit"
     assert react_pkg["hypragent"]["web_framework"] == "react"
+    assert react_pkg["hypragent"]["boundaries"]["forbid_imports"] == [
+        {"from": "src/lib", "forbid": ["react", "react-dom", "svelte"]}
+    ]
 
     svelte_dir = tmp_path / "svelte-web"
     init_project(
@@ -543,7 +557,10 @@ def test_brownfield_npm_lib_preserves_implicit_tsconfig_and_warns_lockfile(
     assert tsconfig["compilerOptions"]["strict"] is True
     pkg = json.loads((proj / "package.json").read_text(encoding="utf-8"))
     assert pkg["scripts"]["build"] == "tsc"
-    assert pkg["scripts"]["lint"] == "oxlint --deny-warnings lib"
+    assert pkg["scripts"]["lint"] == (
+        "oxlint --deny-warnings -D typescript/no-explicit-any "
+        "-D typescript/ban-ts-comment lib"
+    )
     assert pkg["knip"] == {"project": ["lib/**/*.ts"]}
 
 

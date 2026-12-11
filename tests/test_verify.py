@@ -84,6 +84,18 @@ def test_verify_skips_honestly_when_no_targets_configured(tmp_path: Path) -> Non
     assert "No formal verification targets" in (report.summary or "")
 
 
+def test_verify_flags_spec_missing_covers_header(tmp_path: Path) -> None:
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    (specs / "orphan.qnt").write_text("module orphan {}\n", encoding="utf-8")
+
+    report = check_verify(tmp_path, HypragentConfig())
+    assert not report.ok
+    assert len(report.diagnostics) == 1
+    assert report.diagnostics[0].rule == "verify:missing-covers"
+    assert report.diagnostics[0].path == "specs/orphan.qnt"
+
+
 def test_verify_detects_committed_and_dirty_sync_drift_and_resyncs(
     tmp_path: Path,
 ) -> None:

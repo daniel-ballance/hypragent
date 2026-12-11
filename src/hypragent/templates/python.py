@@ -125,7 +125,7 @@ def render_makefile(
         "HYPRAGENT ?= hypragent\n"
         "PYTEST_ARGS ?=\n"
         "COMMIT_BASE ?=\n\n"
-        ".PHONY: help sync hooks fmt test check check-commits\n\n"
+        ".PHONY: help sync hooks fmt test check gate-full check-commits\n\n"
         "##@ General\n"
         "help: ## Show available targets\n"
         '\t@awk \'BEGIN {FS = ":.*##"; '
@@ -153,7 +153,9 @@ def render_makefile(
         "\t$(HYPRAGENT) commits check --range "
         '$(if $(COMMIT_BASE),--base "$(COMMIT_BASE)")\n\n'
         "check: ## Run full Stage 1 verification gate\n"
-        "\t$(HYPRAGENT) gate\n"
+        "\t$(HYPRAGENT) gate\n\n"
+        "gate-full: ## Run full Stages 0-4 verification pipeline\n"
+        "\t$(HYPRAGENT) gate --full\n"
     )
 
 
@@ -337,23 +339,29 @@ def render_startup_test(
     *,
     future_annotations: bool = True,
 ) -> str:
-    """Render a deterministic `sys.modules` startup-budget test for leaf imports."""
-    forbidden: dict[Profile, tuple[str, ...]] = {
-        "lib": (),
-        "cli": ("typer", "rich", "pydantic_settings"),
-        "api": ("fastapi", "uvicorn", "pydantic_settings"),
-    }
-    mods = ", ".join(f'"{mod}"' for mod in forbidden[profile])
+    """Render a deterministic `sys.modules` startup test backed by `pyproject.toml`."""
+    _ = (package_name, profile)
     future = _future_header(future_annotations)
     return (
         '"""Deterministic `sys.modules` startup-budget test."""\n\n'
         f"{future}"
         "import json\n"
         "import subprocess\n"
-        "import sys\n\n"
-        f"_FORBIDDEN_ON_LEAF_IMPORT = ({mods})\n\n\n"
+        "import sys\n"
+        "import tomllib\n"
+        "from pathlib import Path\n\n"
+        "_ROOT = Path(__file__).resolve().parents[1]\n\n\n"
+        "def _leaf_import_budget() -> tuple[str, tuple[str, ...]]:\n"
+        '    raw = (_ROOT / "pyproject.toml").read_text(encoding="utf-8")\n'
+        '    perf = tomllib.loads(raw)["tool"]["hypragent"]["perf"]\n'
+        '    for rule in perf["import_budgets"]:\n'
+        '        if rule.get("name") == "leaf-import":\n'
+        '            forbid = tuple(str(mod) for mod in rule["forbid"])\n'
+        '            return str(rule["import_module"]), forbid\n'
+        '    msg = "Missing `leaf-import` entry in pyproject.toml"\n'
+        "    raise AssertionError(msg)\n\n\n"
         "def test_leaf_package_import_stays_lazy() -> None:\n"
-        f'    pkg = "{package_name}"\n'
+        "    pkg, forbidden = _leaf_import_budget()\n"
         "    code = (\n"
         '        "import importlib, json, sys; "\n'
         '        f"importlib.import_module({pkg!r}); "\n'
@@ -366,6 +374,6 @@ def render_startup_test(
         "        check=True,\n"
         "    )\n"
         "    loaded = set(json.loads(proc.stdout))\n"
-        "    eager = [mod for mod in _FORBIDDEN_ON_LEAF_IMPORT if mod in loaded]\n"
+        "    eager = [mod for mod in forbidden if mod in loaded]\n"
         '    assert eager == [], f"Leaf import eagerly loaded: {eager}"\n'
     )

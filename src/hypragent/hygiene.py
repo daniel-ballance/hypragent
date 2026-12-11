@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from hypragent.config import (
     HypragentConfig,
     discover_source_files,
+    has_typescript_stack,
     resolve_project_root,
 )
 from hypragent.diagnostics import CheckReport, Diagnostic
@@ -39,6 +40,53 @@ _NESTING_NODES = (
     ast.AsyncWith,
     ast.Try,
     ast.Match,
+)
+_PYTHON_SCATTERED_CONFIGS: tuple[tuple[str, str], ...] = (
+    ("ruff.toml", "`pyproject.toml` (`[tool.ruff]`)"),
+    (".ruff.toml", "`pyproject.toml` (`[tool.ruff]`)"),
+    (".rumdl.toml", "`pyproject.toml` (`[tool.rumdl]`)"),
+    ("rumdl.toml", "`pyproject.toml` (`[tool.rumdl]`)"),
+    ("pytest.ini", "`pyproject.toml` (`[tool.pytest.ini_options]`)"),
+    (".pytest.ini", "`pyproject.toml` (`[tool.pytest.ini_options]`)"),
+    (".flake8", "`pyproject.toml` (`[tool.ruff]`)"),
+    ("mypy.ini", "`pyproject.toml` (`[tool.ty]`)"),
+    (".mypy.ini", "`pyproject.toml` (`[tool.ty]`)"),
+    ("setup.cfg", "`pyproject.toml`"),
+)
+_TS_SCATTERED_CONFIGS: tuple[tuple[str, str], ...] = (
+    ("knip.json", '`package.json` (`"knip"`)'),
+    ("knip.jsonc", '`package.json` (`"knip"`)'),
+    ("knip.ts", '`package.json` (`"knip"`)'),
+    ("knip.config.ts", '`package.json` (`"knip"`)'),
+    ("knip.config.js", '`package.json` (`"knip"`)'),
+    ("vitest.config.ts", "`vite.config.ts` (`test` block)"),
+    ("vitest.config.mts", "`vite.config.ts` (`test` block)"),
+    ("vitest.config.js", "`vite.config.ts` (`test` block)"),
+    ("vitest.config.mjs", "`vite.config.ts` (`test` block)"),
+    (".eslintrc", "`oxlint` in `package.json` scripts"),
+    (".eslintrc.js", "`oxlint` in `package.json` scripts"),
+    (".eslintrc.cjs", "`oxlint` in `package.json` scripts"),
+    (".eslintrc.json", "`oxlint` in `package.json` scripts"),
+    (".eslintrc.yml", "`oxlint` in `package.json` scripts"),
+    (".eslintrc.yaml", "`oxlint` in `package.json` scripts"),
+    ("eslint.config.js", "`oxlint` in `package.json` scripts"),
+    ("eslint.config.mjs", "`oxlint` in `package.json` scripts"),
+    ("eslint.config.cjs", "`oxlint` in `package.json` scripts"),
+    ("eslint.config.ts", "`oxlint` in `package.json` scripts"),
+    (".prettierrc", "`oxfmt` in `package.json` scripts"),
+    (".prettierrc.json", "`oxfmt` in `package.json` scripts"),
+    (".prettierrc.js", "`oxfmt` in `package.json` scripts"),
+    (".prettierrc.cjs", "`oxfmt` in `package.json` scripts"),
+    (".prettierrc.yml", "`oxfmt` in `package.json` scripts"),
+    (".prettierrc.yaml", "`oxfmt` in `package.json` scripts"),
+    ("prettier.config.js", "`oxfmt` in `package.json` scripts"),
+    ("prettier.config.mjs", "`oxfmt` in `package.json` scripts"),
+    ("biome.json", "`oxfmt`/`oxlint` in `package.json` scripts"),
+    ("biome.jsonc", "`oxfmt`/`oxlint` in `package.json` scripts"),
+)
+_STANDALONE_TS_MD_CONFIGS: tuple[tuple[str, str], ...] = (
+    (".rumdl.toml", "`package.json` scripts"),
+    ("rumdl.toml", "`package.json` scripts"),
 )
 
 
@@ -243,7 +291,8 @@ def _check_forbidden_import(
                 ),
             )
             for banned in rule.forbid
-            if target_mod == banned or target_mod.startswith(f"{banned}.")
+            if target_mod == banned
+            or target_mod.startswith((f"{banned}.", f"{banned}/"))
         )
 
 
@@ -412,6 +461,45 @@ def _apply_ratchet_mode(
     return diagnostics, summary
 
 
+def _check_scattered_configs(
+    root: Path,
+    config: HypragentConfig,
+    diagnostics: list[Diagnostic],
+) -> None:
+    if not config.boundaries.forbid_scattered_configs:
+        return
+    locations: list[tuple[Path, tuple[tuple[str, str], ...]]] = []
+    if "python" in config.stacks:
+        locations.append((root, _PYTHON_SCATTERED_CONFIGS))
+    if has_typescript_stack(config.stacks):
+        ts_root = root if config.web_dir == "." else root / config.web_dir
+        locations.append((ts_root, _TS_SCATTERED_CONFIGS))
+        if "python" not in config.stacks:
+            locations.append((root, _STANDALONE_TS_MD_CONFIGS))
+    seen: set[str] = set()
+    for base_dir, specs in locations:
+        if not base_dir.is_dir():
+            continue
+        for filename, target in specs:
+            candidate = base_dir / filename
+            if candidate.is_symlink() or not candidate.is_file():
+                continue
+            rel_path = candidate.relative_to(root).as_posix()
+            if rel_path in seen:
+                continue
+            seen.add(rel_path)
+            diagnostics.append(
+                Diagnostic(
+                    rule="hygiene:scattered-config",
+                    path=rel_path,
+                    message=(
+                        f"Standalone tool config `{rel_path}` is forbidden; "
+                        f"consolidate into {target}."
+                    ),
+                )
+            )
+
+
 def _append_private_import_diagnostics(
     private_sites: list[tuple[str, int, str]],
     config: HypragentConfig,
@@ -485,6 +573,7 @@ def check_hygiene(
     _append_private_import_diagnostics(
         private_sites, config, ratchet, observed, diagnostics
     )
+    _check_scattered_configs(root, config, diagnostics)
 
     diagnostics, summary = _apply_ratchet_mode(
         root,

@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 import tomlkit
 from tomlkit.container import Container, OutOfOrderTableProxy
-from tomlkit.items import AbstractTable, AoT, Array
+from tomlkit.items import AbstractTable, AoT, Array, InlineTable
 
 from hypragent.config import (
     PackageIndexConfig,
@@ -42,9 +42,17 @@ _PROFILE_DEPS: dict[Profile, tuple[str, ...]] = {
 
 _BANNED_APIS: dict[str, str] = {
     "argparse": "Use Typer and Rich for CLI commands.",
+    "optparse": "Use Typer and Rich for CLI commands.",
+    "click": "Use Typer and Rich for CLI commands.",
     "requests": "Use httpx2 (or httpx) for HTTP requests.",
     "aiohttp": "Use httpx2 (or httpx) for HTTP requests.",
     "urllib.request": "Use httpx2 (or httpx) for HTTP requests.",
+    "urllib3": "Use httpx2 (or httpx) for HTTP requests.",
+    "unittest": "Use pytest instead of unittest.",
+    "unittest.mock": (
+        "Prefer real collaborators, tempdirs, or narrow fakes over unittest.mock."
+    ),
+    "yaml.load": "Use yaml.safe_load only.",
 }
 
 _VULTURE_IGNORE_DECORATORS: list[str] = [
@@ -266,6 +274,15 @@ def _merge_tool_linters(
             "PLR0912",
             "PLR0915",
             "PERF",
+            "PIE",
+            "PT012",
+            "PT015",
+            "PT027",
+            "PTH1",
+            "S506",
+            "S602",
+            "SLF",
+            "T20",
             "TID251",
             "RUF",
         ],
@@ -314,6 +331,125 @@ def _merge_tool_linters(
     _set_default(vulture, "ignore_names", ["cls", "model_config", "test_*"])
 
 
+def _inline_boundary_rule(
+    source: str,
+    forbid: Sequence[str],
+    *,
+    exclude: Sequence[str] = (),
+) -> InlineTable:
+    tbl = tomlkit.inline_table()
+    tbl.append("from", source)
+    if exclude:
+        tbl.append("exclude", list(exclude))
+    tbl.append("forbid", list(forbid))
+    return tbl
+
+
+def _seed_starter_boundaries(
+    doc: tomlkit.TOMLDocument,
+    *,
+    package_name: str,
+    profile: Profile,
+    merged_stacks: Sequence[Stack],
+    web_framework: WebFramework | None,
+    web_dir: str | None,
+) -> None:
+    rules: list[InlineTable] = []
+    if profile == "cli":
+        rules.append(
+            _inline_boundary_rule(
+                f"src/{package_name}",
+                ["typer", "rich"],
+                exclude=[f"src/{package_name}/cli.py", f"src/{package_name}/cli"],
+            )
+        )
+        rules.append(
+            _inline_boundary_rule(
+                f"src/{package_name}/__init__.py",
+                ["typer", "rich", "pydantic_settings"],
+            )
+        )
+    elif profile == "api":
+        rules.append(
+            _inline_boundary_rule(
+                f"src/{package_name}",
+                ["fastapi", "uvicorn"],
+                exclude=[f"src/{package_name}/api.py", f"src/{package_name}/api"],
+            )
+        )
+        rules.append(
+            _inline_boundary_rule(
+                f"src/{package_name}/__init__.py",
+                ["fastapi", "uvicorn", "pydantic_settings"],
+            )
+        )
+    if web_framework in {"react", "svelte"} and has_typescript_stack(merged_stacks):
+        ts_prefix = f"{web_dir or 'web'}/src/lib"
+        rules.append(_inline_boundary_rule(ts_prefix, ["react", "react-dom", "svelte"]))
+    if not rules:
+        return
+    boundaries = _ensure_table(doc, "tool", "hypragent", "boundaries")
+    if "forbid_imports" not in boundaries:
+        arr = tomlkit.array()
+        arr.multiline(True)
+        for rule in rules:
+            arr.append(rule)
+        boundaries["forbid_imports"] = arr
+
+
+def _seed_starter_live_and_perf(
+    doc: tomlkit.TOMLDocument,
+    *,
+    project_name: str,
+    package_name: str,
+    profile: Profile,
+) -> None:
+    if profile not in {"cli", "api"}:
+        return
+    live_tbl = _ensure_table(doc, "tool", "hypragent", "live")
+    if "targets" not in live_tbl:
+        live_aot = tomlkit.aot()
+        target = tomlkit.table()
+        if profile == "cli":
+            target["name"] = "cli-version"
+            target["kind"] = "cli"
+            target["command"] = ["uv", "run", project_name, "version"]
+            target["expect_stdout"] = f"{project_name} 0.1.0"
+        else:
+            target["name"] = "api-health"
+            target["kind"] = "api"
+            target["command"] = [
+                "uv",
+                "run",
+                "uvicorn",
+                f"{package_name}.api:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "{port}",
+            ]
+            target["ready_url"] = "http://127.0.0.1:{port}/health"
+            target["expect_status"] = 200
+            target["expect_stdout"] = '"status":"ok"'
+        target["tier"] = "tier2"
+        live_aot.append(target)
+        live_tbl["targets"] = live_aot
+
+    perf_tbl = _ensure_table(doc, "tool", "hypragent", "perf")
+    if "import_budgets" not in perf_tbl:
+        budgets_aot = tomlkit.aot()
+        budget = tomlkit.table()
+        budget["name"] = "leaf-import"
+        budget["import_module"] = package_name
+        budget["forbid"] = (
+            ["typer", "rich", "pydantic_settings"]
+            if profile == "cli"
+            else ["fastapi", "uvicorn", "pydantic_settings"]
+        )
+        budgets_aot.append(budget)
+        perf_tbl["import_budgets"] = budgets_aot
+
+
 def merge_pyproject_toml(
     raw_toml: str,
     *,
@@ -327,6 +463,7 @@ def merge_pyproject_toml(
     index: PackageIndexConfig | None = None,
     add_cli_script: bool = True,
     source_roots: Sequence[str] | None = None,
+    seed_starter_stages: bool = False,
 ) -> str:
     """Merge strict hypragent defaults into `pyproject.toml`, preserving comments."""
     doc = tomlkit.parse(raw_toml)
@@ -372,6 +509,24 @@ def merge_pyproject_toml(
         _set_default(hypr, "web_dir", web_dir or "web")
     hypr_vscode = _ensure_table(doc, "tool", "hypragent", "vscode")
     _set_default(hypr_vscode, "sync", True)
+    hypr_tests = _ensure_table(doc, "tool", "hypragent", "tests")
+    _set_default(hypr_tests, "max_test_duration_ms", 5000)
+
+    if seed_starter_stages:
+        _seed_starter_boundaries(
+            doc,
+            package_name=package_name,
+            profile=profile,
+            merged_stacks=merged_stacks,
+            web_framework=web_framework,
+            web_dir=web_dir,
+        )
+        _seed_starter_live_and_perf(
+            doc,
+            project_name=project_name,
+            package_name=package_name,
+            profile=profile,
+        )
 
     if index is not None:
         _ensure_uv_index(doc, index)
