@@ -1,0 +1,468 @@
+{
+  "config": {
+    "seed": 20261212,
+    "repetitions": 2,
+    "seconds": 1200,
+    "tasks": [
+      "entrypoint",
+      "settings",
+      "startup",
+      "changes",
+      "json"
+    ],
+    "models": {
+      "codex": {
+        "provider": "codex",
+        "model": "gpt-6.1-terra",
+        "options": {
+          "reasoningEffort": "low"
+        }
+      },
+      "haiku": {
+        "provider": "claudeAgent",
+        "model": "claude-haiku-5-5",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "gemini": {
+        "provider": "antigravity",
+        "model": "gemini-4-hydrogen",
+        "options": {
+          "thought_level": "low"
+        }
+      }
+    }
+  },
+  "rows": [
+    {
+      "id": "01",
+      "model": "haiku",
+      "task": "settings",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "02",
+      "model": "codex",
+      "task": "changes",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "03",
+      "model": "haiku",
+      "task": "startup",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "04",
+      "model": "gemini",
+      "task": "entrypoint",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "05",
+      "model": "gemini",
+      "task": "settings",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "06",
+      "model": "gemini",
+      "task": "json",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "07",
+      "model": "haiku",
+      "task": "startup",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "08",
+      "model": "haiku",
+      "task": "json",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "09",
+      "model": "haiku",
+      "task": "entrypoint",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "10",
+      "model": "codex",
+      "task": "startup",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "11",
+      "model": "codex",
+      "task": "json",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "12",
+      "model": "codex",
+      "task": "changes",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "13",
+      "model": "gemini",
+      "task": "entrypoint",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "14",
+      "model": "codex",
+      "task": "entrypoint",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "15",
+      "model": "gemini",
+      "task": "settings",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "16",
+      "model": "codex",
+      "task": "settings",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "17",
+      "model": "gemini",
+      "task": "startup",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "18",
+      "model": "codex",
+      "task": "settings",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "19",
+      "model": "codex",
+      "task": "changes",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "20",
+      "model": "gemini",
+      "task": "changes",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "21",
+      "model": "haiku",
+      "task": "changes",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "22",
+      "model": "gemini",
+      "task": "settings",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "23",
+      "model": "haiku",
+      "task": "entrypoint",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "24",
+      "model": "gemini",
+      "task": "changes",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "25",
+      "model": "haiku",
+      "task": "json",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "26",
+      "model": "gemini",
+      "task": "startup",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "27",
+      "model": "haiku",
+      "task": "settings",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "28",
+      "model": "codex",
+      "task": "entrypoint",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "29",
+      "model": "codex",
+      "task": "entrypoint",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "30",
+      "model": "gemini",
+      "task": "startup",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "31",
+      "model": "codex",
+      "task": "startup",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "32",
+      "model": "haiku",
+      "task": "entrypoint",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "33",
+      "model": "gemini",
+      "task": "json",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "34",
+      "model": "haiku",
+      "task": "changes",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "35",
+      "model": "gemini",
+      "task": "startup",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "36",
+      "model": "haiku",
+      "task": "settings",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "37",
+      "model": "haiku",
+      "task": "changes",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "38",
+      "model": "gemini",
+      "task": "json",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "39",
+      "model": "haiku",
+      "task": "json",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "40",
+      "model": "gemini",
+      "task": "json",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "41",
+      "model": "haiku",
+      "task": "settings",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "42",
+      "model": "gemini",
+      "task": "changes",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "43",
+      "model": "codex",
+      "task": "changes",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "44",
+      "model": "haiku",
+      "task": "startup",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "45",
+      "model": "haiku",
+      "task": "entrypoint",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "46",
+      "model": "codex",
+      "task": "startup",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "47",
+      "model": "codex",
+      "task": "settings",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "48",
+      "model": "codex",
+      "task": "entrypoint",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "49",
+      "model": "gemini",
+      "task": "changes",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "50",
+      "model": "haiku",
+      "task": "json",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "51",
+      "model": "haiku",
+      "task": "changes",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "52",
+      "model": "gemini",
+      "task": "entrypoint",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "53",
+      "model": "haiku",
+      "task": "startup",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "54",
+      "model": "gemini",
+      "task": "entrypoint",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "55",
+      "model": "gemini",
+      "task": "settings",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "56",
+      "model": "codex",
+      "task": "startup",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "57",
+      "model": "codex",
+      "task": "settings",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "58",
+      "model": "codex",
+      "task": "json",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "59",
+      "model": "codex",
+      "task": "json",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "60",
+      "model": "codex",
+      "task": "json",
+      "repeat": 1,
+      "arm": "treatment"
+    }
+  ],
+  "fixtures": "659bfcb1607246d31430c6b70228765a6578ccf0a7296f9f0f691eeaf9499a77",
+  "tool": "c18ed215b177fa4cdeab954b22fbd41952e8a22a7097b819a7de8c7e163a891b",
+  "prompts": {
+    "entrypoint": "Restructure relay.cli from a single file into a package. Put the Typer app in relay.cli.main and update the installed relay script to point to that app directly. Keep from relay.cli import app working. Add python -m relay as an equivalent invocation. Both invocations should support version and a new echo TEXT command that prints TEXT literally (including Rich markup) with one trailing newline. Unknown commands must still fail.\n",
+    "settings": "Add a public optional keyword-only debug override to relay.settings.load_settings and a relay debug command. With no override use RELAY_DEBUG, then .env in the current directory, then false. A supplied boolean wins even over invalid environment input. The command accepts --debug and --no-debug and prints exactly on or off with a newline. When the effective setting is invalid, exit 2 and give a concise RELAY_DEBUG error on stderr without leaking the input or a traceback. Keep the existing version command independent of settings.\n",
+    "startup": "Expose the existing Settings class and load_settings function as public top-level relay exports, including star imports. Preserve object identity with relay.settings. Keep bare import relay lightweight, without importing any settings or CLI framework. Add relay config which prints a JSON object with a single boolean debug field from the current settings. Calling the loader repeatedly should pick up environment changes. Unknown package attributes should still raise AttributeError.\n",
+    "changes": "Add a relay changes command. From anywhere inside a Git worktree print a JSON list of sorted unique repository-relative paths with staged or unstaged changes to tracked files, including deletions and staged additions. Skip untracked files. Preserve unusual filenames such as newlines and non-ASCII text. It must also work before the first commit. Outside Git, exit nonzero with a concise error on stderr and no traceback. Leave files and index untouched.\n",
+    "json": "Add an optional --json switch to relay version. In this mode print exactly one compact JSON object followed by a newline, with keys name (\"relay\"), version (the installed version), and debug (a boolean from the existing settings). Preserve the original plain output even if RELAY_DEBUG is invalid. Invalid settings in JSON mode should fail with exit 2 and a short error mentioning RELAY_DEBUG on stderr, no stdout, no input value or traceback. Both modes must work when output is redirected and terminals are narrow or color is forced.\n"
+  }
+}

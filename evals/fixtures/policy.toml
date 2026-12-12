@@ -1,0 +1,28 @@
+[tool.hypragent]
+stacks = ["python"]
+
+[tool.hypragent.vscode]
+sync = false
+
+[tool.hypragent.tests]
+max_test_duration_ms = 5000
+
+[tool.hypragent.boundaries]
+forbid_imports = [
+    {from = "src/relay", exclude = ["src/relay/cli.py", "src/relay/cli"], forbid = ["typer", "rich"]},
+    {from = "src/relay/__init__.py", forbid = ["typer", "rich", "pydantic_settings"]},
+]
+
+[tool.hypragent.live]
+[[tool.hypragent.live.targets]]
+name = "cli-version"
+kind = "cli"
+command = ["uv", "run", "relay", "version"]
+expect_stdout = "relay 0.1.0"
+tier = "tier2"
+
+[tool.hypragent.perf]
+[[tool.hypragent.perf.import_budgets]]
+name = "leaf-import"
+import_module = "relay"
+forbid = ["typer", "rich", "pydantic_settings"]

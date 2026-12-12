@@ -6,6 +6,7 @@ PYTEST_ARGS ?=
 COMMIT_BASE ?=
 
 .PHONY: help sync hooks fmt test hygiene shims tests deps verify live perf gate gate-full check check-commits
+.PHONY: check-evals check-evals-full
 
 ##@ General
 help: ## Show available targets
@@ -62,3 +63,14 @@ check-commits: ## Validate commits since merge-base with target branch
 
 check: ## Run full Stage 1 verification gate
 	$(UV) run hypragent gate
+
+##@ Evaluation harness
+check-evals: ## Check the evaluation project using its own lockfile
+	$(UV) run --directory evals --locked ruff format --check .
+	$(UV) run --directory evals --locked ruff check .
+	$(UV) run --directory evals --locked ty check
+	$(UV) run --directory evals --locked pytest -ra
+
+check-evals-full: ## Prepare this checkout and include offline sandbox tests (Linux)
+	$(UV) run --directory evals --locked heval prepare ..
+	$(MAKE) check-evals

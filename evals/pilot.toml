@@ -1,0 +1,19 @@
+seed = 20261212
+repetitions = 2
+seconds = 1200
+tasks = ["entrypoint", "settings", "startup", "changes", "json"]
+
+[models.codex]
+provider = "codex"
+model = "gpt-6.1-terra"
+options = { reasoningEffort = "low" }
+
+[models.haiku]
+provider = "claudeAgent"
+model = "claude-haiku-5-5"
+options = { effort = "high" }
+
+[models.gemini]
+provider = "antigravity"
+model = "gemini-4-hydrogen"
+options = { thought_level = "low" }

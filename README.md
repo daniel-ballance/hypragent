@@ -4,6 +4,11 @@ Hypragent gives people and coding agents a shared way to check a change. It
 supports Python, Rust extensions via PyO3 and Maturin, and TypeScript with
 optional React or Svelte.
 
+The two Python projects have separate lockfiles and environments.
+The root project provides the CLI. The [evaluation harness](evals/README.md)
+in `evals/` compares coding workflows using independent acceptance tests.
+See the [pilot report](evals/reports/pilot/README.md) for results and limitations.
+
 ## Start a project
 
 Install the CLI with uv. Pick one starter and run checks from its project root.
@@ -20,6 +25,9 @@ hypragent init my-app --profile api --with typescript --web-framework svelte
 To work on hypragent itself, use `uv run hypragent` in this checkout.
 Refresh a standalone local installation with
 `uv tool install --reinstall-package hypragent .`.
+Run `make gate-full` for the CLI and `make check-evals` for the harness.
+On Linux, `make check-evals-full` also prepares this checkout and runs the
+sandbox tests. These commands do not start model sessions.
 
 ## Adopt it in an existing project
 

@@ -1,0 +1,6 @@
+
+[[tool.hypragent.live.targets]]
+name = "version-narrow"
+kind = "cli"
+command = ["env", "COLUMNS=9", "FORCE_COLOR=1", "uv", "run", "relay", "version"]
+expect_stdout = "relay 0.1.0"

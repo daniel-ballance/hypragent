@@ -76,6 +76,9 @@ max-complexity = 15
 "unittest.mock".msg = "Prefer real collaborators, tempdirs, or narrow fakes over unittest.mock."
 "yaml.load".msg = "Use yaml.safe_load only."
 
+[tool.ty.src]
+exclude = ["evals"]
+
 [tool.ty.terminal]
 error-on-warning = true
 
@@ -88,6 +91,9 @@ addopts = ["--strict-markers", "--strict-config", "-ra"]
 
 [tool.rumdl]
 disable = ["MD013"]
+
+[tool.rumdl.per-file-ignores]
+"evals/tasks/*/prompt.md" = ["MD041"]
 
 [tool.rumdl.MD029]
 style = "ordered"

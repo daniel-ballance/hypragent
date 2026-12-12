@@ -1,0 +1,5 @@
+# The pilot hashes fixture contents and the external acceptance suite byte for byte.
+fixtures/** text eol=lf
+tasks/** text eol=lf
+# The frozen starter manifest ends with an empty separator before policy is appended.
+fixtures/relay/pyproject.toml whitespace=-blank-at-eof

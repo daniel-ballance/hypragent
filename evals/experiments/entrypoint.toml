@@ -1,0 +1,6 @@
+
+[[tool.hypragent.live.targets]]
+name = "echo-tab"
+kind = "cli"
+command = ["uv", "run", "relay", "echo", "left\tright"]
+expect_stdout = "left\tright\n"

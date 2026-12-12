@@ -68,13 +68,22 @@ def test_makefile_check_delegates_to_hypragent_gate() -> None:
     assert "hypragent gate" in recipe_lines[0]
 
 
+def _markdown_files() -> list[Path]:
+    files: list[Path] = []
+    for folder, directories, names in _REPO_ROOT.walk():
+        ignored = _SKIP_DIRS
+        if folder == _REPO_ROOT / "evals":
+            # Trial workspaces and the sandbox cache contain third-party files.
+            ignored = ignored | {"results", ".local"}
+        directories[:] = [name for name in directories if name not in ignored]
+        files.extend(folder / name for name in names if name.endswith(".md"))
+    return sorted(files)
+
+
 def test_markdown_relative_links_resolve() -> None:
     """Reject broken relative file links in repository Markdown files."""
     broken: list[str] = []
-    for md_path in sorted(_REPO_ROOT.rglob("*.md")):
-        rel_parts = md_path.relative_to(_REPO_ROOT).parts
-        if any(part in _SKIP_DIRS for part in rel_parts):
-            continue
+    for md_path in _markdown_files():
         text = md_path.read_text(encoding="utf-8")
         # Ignore fenced code blocks when scanning links.
         stripped = re.sub(r"```[\s\S]*?```", "", text)

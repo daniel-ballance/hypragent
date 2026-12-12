@@ -1,0 +1,146 @@
+[
+  {
+    "id": "04",
+    "task": "entrypoint",
+    "new_target": false,
+    "accepted": false
+  },
+  {
+    "id": "06",
+    "task": "json",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "08",
+    "task": "json",
+    "new_target": false,
+    "accepted": false
+  },
+  {
+    "id": "09",
+    "task": "entrypoint",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "11",
+    "task": "json",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "13",
+    "task": "entrypoint",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "14",
+    "task": "entrypoint",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "23",
+    "task": "entrypoint",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "25",
+    "task": "json",
+    "new_target": false,
+    "accepted": false
+  },
+  {
+    "id": "28",
+    "task": "entrypoint",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "29",
+    "task": "entrypoint",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "32",
+    "task": "entrypoint",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "33",
+    "task": "json",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "38",
+    "task": "json",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "39",
+    "task": "json",
+    "new_target": false,
+    "accepted": false
+  },
+  {
+    "id": "40",
+    "task": "json",
+    "new_target": false,
+    "accepted": false
+  },
+  {
+    "id": "45",
+    "task": "entrypoint",
+    "new_target": false,
+    "accepted": false
+  },
+  {
+    "id": "48",
+    "task": "entrypoint",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "50",
+    "task": "json",
+    "new_target": false,
+    "accepted": false
+  },
+  {
+    "id": "52",
+    "task": "entrypoint",
+    "new_target": false,
+    "accepted": false
+  },
+  {
+    "id": "54",
+    "task": "entrypoint",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "58",
+    "task": "json",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "59",
+    "task": "json",
+    "new_target": true,
+    "accepted": true
+  },
+  {
+    "id": "60",
+    "task": "json",
+    "new_target": true,
+    "accepted": true
+  }
+]

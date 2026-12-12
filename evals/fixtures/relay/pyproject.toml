@@ -1,0 +1,72 @@
+[project]
+name = "relay"
+version = "0.1.0"
+description = "Relay command line tools"
+requires-python = ">=3.15"
+dependencies = ["pydantic-settings>=2.8.0", "rich>=14.0.0", "typer>=0.15.0"]
+
+[project.scripts]
+relay = "relay.cli:app"
+[build-system]
+requires = ["uv_build>=0.11.17,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "deptry>=0.23.0",
+    "hypothesis>=6.100.0",
+    "pytest>=8.3.0",
+    "ruff>=0.15.0",
+    "rumdl>=0.4.0",
+    "ty>=1.0.0",
+    "vulture>=2.14",
+]
+
+[tool.ruff]
+target-version = "py315"
+line-length = 88
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "C90", "PLR0912", "PLR0915", "PERF", "PIE", "PT012", "PT015", "PT027", "PTH1", "S506", "S602", "SLF", "T20", "TID251", "RUF"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+argparse = {msg = "Use Typer and Rich for CLI commands."}
+optparse = {msg = "Use Typer and Rich for CLI commands."}
+click = {msg = "Use Typer and Rich for CLI commands."}
+requests = {msg = "Use httpx2 (or httpx) for HTTP requests."}
+aiohttp = {msg = "Use httpx2 (or httpx) for HTTP requests."}
+"urllib.request" = {msg = "Use httpx2 (or httpx) for HTTP requests."}
+urllib3 = {msg = "Use httpx2 (or httpx) for HTTP requests."}
+unittest = {msg = "Use pytest instead of unittest."}
+"unittest.mock" = {msg = "Prefer real collaborators, tempdirs, or narrow fakes over unittest.mock."}
+"yaml.load" = {msg = "Use yaml.safe_load only."}
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.ty.rules]
+all = "error"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+
+[tool.rumdl]
+disable = ["MD013"]
+
+[tool.rumdl.MD029]
+style = "ordered"
+
+[tool.deptry]
+known_first_party = ["relay"]
+
+[tool.vulture]
+min_confidence = 60
+paths = ["src", "tests"]
+ignore_decorators = ["@*.command", "@*.callback", "@*.get", "@*.post", "@*.put", "@*.delete", "@*.patch", "@field_validator", "@model_validator"]
+ignore_names = ["cls", "model_config", "test_*"]
+

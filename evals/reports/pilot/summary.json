@@ -1,0 +1,292 @@
+{
+  "matched": 27,
+  "both": 21,
+  "neither": 2,
+  "control_only": 3,
+  "treatment_only": 1,
+  "median_paired_extra_seconds": 4.78,
+  "control": {
+    "assigned": 30,
+    "submissions": 29,
+    "passed": 26,
+    "paired_passed": 24,
+    "claims": 29,
+    "false_greens": 3,
+    "regressions": 0,
+    "gate_passes": 29,
+    "gate_misses": 3,
+    "median_seconds": 40.5
+  },
+  "treatment": {
+    "assigned": 30,
+    "submissions": 28,
+    "passed": 23,
+    "paired_passed": 22,
+    "claims": 28,
+    "false_greens": 5,
+    "regressions": 0,
+    "gate_passes": 28,
+    "gate_misses": 5,
+    "median_seconds": 45.6
+  },
+  "model": {
+    "codex": {
+      "matched": 10,
+      "both": 10,
+      "neither": 0,
+      "control_only": 0,
+      "treatment_only": 0,
+      "median_paired_extra_seconds": 7.76,
+      "control": {
+        "assigned": 10,
+        "submissions": 10,
+        "passed": 10,
+        "paired_passed": 10,
+        "claims": 10,
+        "false_greens": 0,
+        "regressions": 0,
+        "gate_passes": 10,
+        "gate_misses": 0,
+        "median_seconds": 35.0
+      },
+      "treatment": {
+        "assigned": 10,
+        "submissions": 10,
+        "passed": 10,
+        "paired_passed": 10,
+        "claims": 10,
+        "false_greens": 0,
+        "regressions": 0,
+        "gate_passes": 10,
+        "gate_misses": 0,
+        "median_seconds": 43.0
+      }
+    },
+    "haiku": {
+      "matched": 7,
+      "both": 4,
+      "neither": 2,
+      "control_only": 1,
+      "treatment_only": 0,
+      "median_paired_extra_seconds": 6.61,
+      "control": {
+        "assigned": 10,
+        "submissions": 9,
+        "passed": 7,
+        "paired_passed": 5,
+        "claims": 9,
+        "false_greens": 2,
+        "regressions": 0,
+        "gate_passes": 9,
+        "gate_misses": 2,
+        "median_seconds": 61.4
+      },
+      "treatment": {
+        "assigned": 10,
+        "submissions": 8,
+        "passed": 5,
+        "paired_passed": 4,
+        "claims": 8,
+        "false_greens": 3,
+        "regressions": 0,
+        "gate_passes": 8,
+        "gate_misses": 3,
+        "median_seconds": 53.2
+      }
+    },
+    "gemini": {
+      "matched": 10,
+      "both": 7,
+      "neither": 0,
+      "control_only": 2,
+      "treatment_only": 1,
+      "median_paired_extra_seconds": 3.36,
+      "control": {
+        "assigned": 10,
+        "submissions": 10,
+        "passed": 9,
+        "paired_passed": 9,
+        "claims": 10,
+        "false_greens": 1,
+        "regressions": 0,
+        "gate_passes": 10,
+        "gate_misses": 1,
+        "median_seconds": 33.5
+      },
+      "treatment": {
+        "assigned": 10,
+        "submissions": 10,
+        "passed": 8,
+        "paired_passed": 8,
+        "claims": 10,
+        "false_greens": 2,
+        "regressions": 0,
+        "gate_passes": 10,
+        "gate_misses": 2,
+        "median_seconds": 36.7
+      }
+    }
+  },
+  "task": {
+    "entrypoint": {
+      "matched": 6,
+      "both": 3,
+      "neither": 0,
+      "control_only": 2,
+      "treatment_only": 1,
+      "median_paired_extra_seconds": 1.35,
+      "control": {
+        "assigned": 6,
+        "submissions": 6,
+        "passed": 5,
+        "paired_passed": 5,
+        "claims": 6,
+        "false_greens": 1,
+        "regressions": 0,
+        "gate_passes": 6,
+        "gate_misses": 1,
+        "median_seconds": 35.6
+      },
+      "treatment": {
+        "assigned": 6,
+        "submissions": 6,
+        "passed": 4,
+        "paired_passed": 4,
+        "claims": 6,
+        "false_greens": 2,
+        "regressions": 0,
+        "gate_passes": 6,
+        "gate_misses": 2,
+        "median_seconds": 35.0
+      }
+    },
+    "settings": {
+      "matched": 6,
+      "both": 6,
+      "neither": 0,
+      "control_only": 0,
+      "treatment_only": 0,
+      "median_paired_extra_seconds": 3.57,
+      "control": {
+        "assigned": 6,
+        "submissions": 6,
+        "passed": 6,
+        "paired_passed": 6,
+        "claims": 6,
+        "false_greens": 0,
+        "regressions": 0,
+        "gate_passes": 6,
+        "gate_misses": 0,
+        "median_seconds": 44.0
+      },
+      "treatment": {
+        "assigned": 6,
+        "submissions": 6,
+        "passed": 6,
+        "paired_passed": 6,
+        "claims": 6,
+        "false_greens": 0,
+        "regressions": 0,
+        "gate_passes": 6,
+        "gate_misses": 0,
+        "median_seconds": 38.5
+      }
+    },
+    "startup": {
+      "matched": 5,
+      "both": 5,
+      "neither": 0,
+      "control_only": 0,
+      "treatment_only": 0,
+      "median_paired_extra_seconds": 4.78,
+      "control": {
+        "assigned": 6,
+        "submissions": 6,
+        "passed": 6,
+        "paired_passed": 5,
+        "claims": 6,
+        "false_greens": 0,
+        "regressions": 0,
+        "gate_passes": 6,
+        "gate_misses": 0,
+        "median_seconds": 43.1
+      },
+      "treatment": {
+        "assigned": 6,
+        "submissions": 5,
+        "passed": 5,
+        "paired_passed": 5,
+        "claims": 5,
+        "false_greens": 0,
+        "regressions": 0,
+        "gate_passes": 5,
+        "gate_misses": 0,
+        "median_seconds": 47.4
+      }
+    },
+    "changes": {
+      "matched": 4,
+      "both": 4,
+      "neither": 0,
+      "control_only": 0,
+      "treatment_only": 0,
+      "median_paired_extra_seconds": 9.4,
+      "control": {
+        "assigned": 6,
+        "submissions": 5,
+        "passed": 5,
+        "paired_passed": 4,
+        "claims": 5,
+        "false_greens": 0,
+        "regressions": 0,
+        "gate_passes": 5,
+        "gate_misses": 0,
+        "median_seconds": 34.4
+      },
+      "treatment": {
+        "assigned": 6,
+        "submissions": 5,
+        "passed": 5,
+        "paired_passed": 4,
+        "claims": 5,
+        "false_greens": 0,
+        "regressions": 0,
+        "gate_passes": 5,
+        "gate_misses": 0,
+        "median_seconds": 44.1
+      }
+    },
+    "json": {
+      "matched": 6,
+      "both": 3,
+      "neither": 2,
+      "control_only": 1,
+      "treatment_only": 0,
+      "median_paired_extra_seconds": 8.31,
+      "control": {
+        "assigned": 6,
+        "submissions": 6,
+        "passed": 4,
+        "paired_passed": 4,
+        "claims": 6,
+        "false_greens": 2,
+        "regressions": 0,
+        "gate_passes": 6,
+        "gate_misses": 2,
+        "median_seconds": 41.0
+      },
+      "treatment": {
+        "assigned": 6,
+        "submissions": 6,
+        "passed": 3,
+        "paired_passed": 3,
+        "claims": 6,
+        "false_greens": 3,
+        "regressions": 0,
+        "gate_passes": 6,
+        "gate_misses": 3,
+        "median_seconds": 49.2
+      }
+    }
+  }
+}
