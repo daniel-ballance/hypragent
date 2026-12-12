@@ -419,7 +419,10 @@ def _seed_starter_live_and_perf(
             target["name"] = "cli-version"
             target["kind"] = "cli"
             target["command"] = ["uv", "run", project_name, "version"]
-            target["expect_stdout"] = f"{project_name} 0.1.0"
+            target["expect_stdout_exact"] = f"{project_name} 0.1.0\n"
+            env = tomlkit.inline_table()
+            env.update({"COLUMNS": "9", "FORCE_COLOR": "1"})
+            target["env"] = env
         else:
             target["name"] = "api-health"
             target["kind"] = "api"

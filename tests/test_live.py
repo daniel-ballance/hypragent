@@ -43,7 +43,9 @@ pathlib.Path(sys.argv[2], "server.pid").write_text(str(os.getpid()))
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = b"live-ok " + self.path.encode()
+        body = os.environ.get("LIVE_PREFIX", "live-ok ").encode() + self.path.encode()
+        if self.path == "/huge":
+            body = b"a" * 1_000_000 + b"forbidden"
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -472,3 +474,108 @@ def test_command_module_keeps_heavy_imports_lazy() -> None:
         "hypragent.templates",
     )
     assert [mod for mod in forbidden if mod in loaded] == []
+
+
+def test_expected_failure_with_isolated_environment(project: Path) -> None:
+    first = LiveSmokeTarget(
+        name="invalid",
+        command=_py("import os, sys; sys.exit(os.environ['LIVE_TEST_ERROR'])"),
+        env={"LIVE_TEST_ERROR": "bad\tinput"},
+        expect_exit_code=1,
+        expect_stdout_exact="",
+        expect_stderr_exact="bad\tinput\n",
+        forbid_stderr=["Traceback"],
+    )
+    second = LiveSmokeTarget(
+        name="clean",
+        command=_py("import os; print(os.getenv('LIVE_TEST_ERROR', 'clean'))"),
+        expect_stdout_exact="clean\n",
+        expect_stderr_exact="",
+    )
+    report = run_live_validation(project, _live_config(first, second))
+    assert report.ok
+    assert [target.exit_code for target in report.targets] == [1, 0]
+
+
+@pytest.mark.parametrize(
+    "expectations",
+    [
+        {"expect_stdout_exact": "a b\n"},
+        {"expect_stdout_exact": "a\tb\n"},
+        {"expect_stdout_exact": "a\tb"},
+        {"expect_stderr_exact": "warning"},
+        {"expect_stderr": "different"},
+        {"forbid_stdout": ["a\tb"]},
+        {"forbid_stdout": ["\r"]},
+        {"forbid_stderr": ["warn"]},
+        {"expect_exit_code": 2},
+    ],
+)
+def test_reject_wrong_stream_or_status(
+    project: Path, expectations: dict[str, object]
+) -> None:
+    target = LiveSmokeTarget.model_validate(
+        dict(
+            name="streams",
+            command=_py(
+                r"import sys; sys.stdout.buffer.write(b'a\tb\r\n'); "
+                "print('warning', file=sys.stderr)"
+            ),
+            **expectations,
+        )
+    )
+    report = run_live_validation(project, _live_config(target))
+    assert not report.ok
+    assert report.targets[0].exit_code == 0
+
+
+def test_missing_binary_cannot_satisfy_negative_check(project: Path) -> None:
+    target = LiveSmokeTarget(
+        name="missing", command=["./missing"], expect_exit_code=127
+    )
+    report = run_live_validation(project, _live_config(target))
+    assert not report.ok
+    assert report.targets[0].exit_code is None
+
+
+def test_http_exact_body_and_forbidden_text(project: Path) -> None:
+    api = _api_target(
+        env={"LIVE_PREFIX": "é "}, expect_stdout_exact="é /health?probe=1"
+    )
+    assert run_live_validation(project, _live_config(api)).ok
+    api.forbid_stdout = ["probe"]
+    assert not run_live_validation(project, _live_config(api)).ok
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"env": {"bad=key": "x"}},
+        {"env": {"K": "x\x00"}},
+        {"expect_exit_code": True},
+        {"expect_exit_code": -1},
+        {"expect_exit_code": 256},
+        {"expect_stderr": "x", "expect_stderr_exact": ""},
+        {"expect_stdout": "x", "expect_stdout_exact": "y"},
+        {"forbid_stdout": [""]},
+    ],
+)
+def test_invalid_expectations(fields: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        LiveSmokeTarget.model_validate(dict(name="bad", command=["false"], **fields))
+
+
+def test_no_false_success_on_truncated_response(project: Path) -> None:
+    target = _api_target(
+        ready_url="http://127.0.0.1:{port}/huge", forbid_stdout=["forbidden"]
+    )
+    report = run_live_validation(project, _live_config(target))
+    assert not report.ok
+    assert report.diagnostics[0].rule == "live:body-too-large"
+
+
+def test_server_rejects_command_only_expectations() -> None:
+    with pytest.raises(ValueError):
+        _api_target(expect_exit_code=1)
+    with pytest.raises(ValueError):
+        _api_target(expect_stderr_exact="")

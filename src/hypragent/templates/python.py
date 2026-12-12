@@ -223,7 +223,7 @@ def render_cli_module(
         "    add_completion=False,\n"
         "    no_args_is_help=True,\n"
         ")\n"
-        "console = Console()\n\n\n"
+        "console = Console(soft_wrap=True, highlight=False)\n\n\n"
         "@app.callback()\n"
         "def main() -> None:\n"
         '    """Root CLI callback."""\n\n\n'

@@ -139,11 +139,20 @@ max_test_duration_ms = 5000
 name = "cli-version"
 kind = "cli"
 command = ["uv", "run", "hypragent", "version"]
-expect_stdout = "hypragent 0.1.0"
+expect_stdout_exact = "hypragent 0.1.0\n"
+env = { COLUMNS = "9", FORCE_COLOR = "1" }
 tier = "tier2"
 uncovered_layers = [
     "Isolated outside-checkout installation via uv tool install (run separately).",
 ]
+
+[[tool.hypragent.live.targets]]
+name = "missing-project"
+kind = "cli"
+command = ["uv", "run", "hypragent", "live", "{artifacts_dir}/missing", "--json"]
+expect_exit_code = 2
+expect_stdout = '"ok": false'
+forbid_stderr = ["Traceback"]
 
 [tool.hypragent.perf]
 

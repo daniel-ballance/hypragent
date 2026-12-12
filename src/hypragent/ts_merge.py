@@ -266,7 +266,7 @@ def _seed_ts_starter_stages(
                         "name": "cli-version",
                         "kind": "cli",
                         "command": ["node", "dist/cli.js", "--version"],
-                        "expect_stdout": f"{bin_cmd} 0.1.0",
+                        "expect_stdout_exact": f"{bin_cmd} 0.1.0\n",
                         "tier": "tier2",
                     }
                 ]

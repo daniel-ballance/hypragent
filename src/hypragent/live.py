@@ -51,6 +51,7 @@ class LiveTargetOutcome(BaseModel):
     duration_ms: int
     command: str
     status_code: int | None = None
+    exit_code: int | None = None
     artifact_path: str | None = None
     uncovered_layers: list[str] = Field(default_factory=list)
     detail: str = ""
@@ -79,6 +80,7 @@ class _Probe:
     log: str
     failure: _Failure | None = None
     status_code: int | None = None
+    exit_code: int | None = None
 
 
 def _substitute(text: str, values: dict[str, str]) -> str:
@@ -106,17 +108,55 @@ def _log_names(targets: list[LiveSmokeTarget]) -> dict[int, str]:
     return names
 
 
+def _check_output(
+    label: str,
+    raw: bytes,
+    contains: str | None,
+    exact: str | None,
+    forbidden: list[str],
+) -> _Failure | None:
+    rule = "live:stderr-mismatch" if label == "stderr" else "live:stdout-mismatch"
+    if exact is not None and raw != exact.encode("utf-8"):
+        expected = exact.encode("utf-8")
+        offset = next(
+            (i for i, (a, b) in enumerate(zip(expected, raw, strict=False)) if a != b),
+            min(len(expected), len(raw)),
+        )
+        return _Failure(
+            rule,
+            f"Expected exact {label} ({len(expected)} bytes), got {len(raw)} bytes. "
+            f"First difference at byte {offset}.",
+        )
+    text = _as_text(raw)
+    if label != "response body":
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if contains is not None and contains not in text:
+        return _Failure(rule, f"Expected {label} to contain {contains!r}.")
+    if any(item in text or item.encode("utf-8") in raw for item in forbidden):
+        return _Failure(rule, f"Found a forbidden string in {label}.")
+    return None
+
+
+def _check_stdout(target: LiveSmokeTarget, raw: bytes) -> _Failure | None:
+    label = "response body" if target.kind in {"api", "web"} else "stdout"
+    return _check_output(
+        label,
+        raw,
+        target.expect_stdout,
+        target.expect_stdout_exact,
+        target.forbid_stdout,
+    )
+
+
 def _probe_command(target: LiveSmokeTarget, argv: list[str], cwd: Path) -> _Probe:
     command = shlex.join(argv)
     try:
         proc = subprocess.run(
             argv,
             cwd=cwd,
-            env=clean_subprocess_env(),
+            env={**clean_subprocess_env(), **target.env},
             timeout=target.timeout_seconds,
             capture_output=True,
-            text=True,
-            errors="replace",
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
@@ -131,19 +171,25 @@ def _probe_command(target: LiveSmokeTarget, argv: list[str], cwd: Path) -> _Prob
 
     log = (
         f"$ {command}\nexit code: {proc.returncode}\n"
-        f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}"
+        f"--- stdout ---\n{_as_text(proc.stdout)}\n"
+        f"--- stderr ---\n{_as_text(proc.stderr)}"
     )
     failure: _Failure | None = None
-    if proc.returncode != 0:
+    if proc.returncode != target.expect_exit_code:
         failure = _Failure(
-            "live:command-failed", f"Command exited with code {proc.returncode}."
+            "live:command-failed",
+            f"Command exited with code {proc.returncode}, "
+            f"expected {target.expect_exit_code}.",
         )
-    elif target.expect_stdout is not None and target.expect_stdout not in proc.stdout:
-        failure = _Failure(
-            "live:stdout-mismatch",
-            f"Expected stdout to contain {target.expect_stdout!r}.",
+    else:
+        failure = _check_stdout(target, proc.stdout) or _check_output(
+            "stderr",
+            proc.stderr,
+            target.expect_stderr,
+            target.expect_stderr_exact,
+            target.forbid_stderr,
         )
-    return _Probe(command, log, failure)
+    return _Probe(command, log, failure, exit_code=proc.returncode)
 
 
 def _reserve_loopback_port() -> int:
@@ -158,7 +204,7 @@ def _http_request(
     *,
     method: LiveHttpMethod = "GET",
     request_json: dict[str, object] | list[object] | None = None,
-) -> tuple[int, str]:
+) -> tuple[int, bytes]:
     parts = urlsplit(url)
     connection_cls = (
         http.client.HTTPSConnection
@@ -177,7 +223,7 @@ def _http_request(
             headers["Content-Length"] = str(len(payload))
         conn.request(method, target_path, body=payload, headers=headers)
         response = conn.getresponse()
-        body = response.read(_MAX_BODY_BYTES).decode("utf-8", errors="replace")
+        body = response.read(_MAX_BODY_BYTES + 1)
         return response.status, body
     finally:
         conn.close()
@@ -190,7 +236,7 @@ def _await_response(
     *,
     method: LiveHttpMethod = "GET",
     request_json: dict[str, object] | list[object] | None = None,
-) -> tuple[int, str] | _Failure:
+) -> tuple[int, bytes] | _Failure:
     """Poll `url` until any HTTP response, server exit, or the deadline."""
     deadline = time.monotonic() + timeout_seconds
     waiter = threading.Event()
@@ -259,7 +305,7 @@ def _probe_server(
         proc = subprocess.Popen(
             argv,
             cwd=cwd,
-            env=clean_subprocess_env(),
+            env={**clean_subprocess_env(), **target.env},
             start_new_session=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -296,7 +342,7 @@ def _probe_server(
     status, body = response
     log = (
         f"$ {command}\n{target.method} {url} -> {status}\n"
-        f"--- response body ---\n{body}\n"
+        f"--- response body ---\n{_as_text(body)}\n"
     )
     failure: _Failure | None = None
     if status != target.expect_status:
@@ -304,11 +350,14 @@ def _probe_server(
             "live:status-mismatch",
             f"Expected HTTP {target.expect_status} from {url}, got {status}.",
         )
-    elif target.expect_stdout is not None and target.expect_stdout not in body:
+    elif len(body) > _MAX_BODY_BYTES and (
+        target.expect_stdout_exact is not None or target.forbid_stdout
+    ):
         failure = _Failure(
-            "live:stdout-mismatch",
-            f"Expected response body to contain {target.expect_stdout!r}.",
+            "live:body-too-large", "Cannot check a truncated response body."
         )
+    else:
+        failure = _check_stdout(target, body)
     return _Probe(command, log + server_log, failure, status_code=status)
 
 
@@ -346,6 +395,7 @@ def _run_target(
         duration_ms=duration_ms,
         command=probe.command,
         status_code=probe.status_code,
+        exit_code=probe.exit_code,
         artifact_path=artifact_rel,
         uncovered_layers=uncovered,
         detail=probe.failure.detail if probe.failure is not None else "",

@@ -260,7 +260,9 @@ def test_greenfield_pure_typescript_cli_and_api_profiles(tmp_path: Path) -> None
     assert (cli_dir / "src" / "cli.test.ts").is_file()
     cli_pkg = json.loads((cli_dir / "package.json").read_text(encoding="utf-8"))
     assert cli_pkg["bin"] == {"ts-cli": "./dist/cli.js"}
-    assert cli_pkg["hypragent"]["live"]["targets"][0]["name"] == "cli-version"
+    live = cli_pkg["hypragent"]["live"]["targets"][0]
+    assert live["name"] == "cli-version"
+    assert live["expect_stdout_exact"] == "ts-cli 0.1.0\n"
     assert "#!/usr/bin/env node" in (cli_dir / "vite.config.ts").read_text(
         encoding="utf-8"
     )

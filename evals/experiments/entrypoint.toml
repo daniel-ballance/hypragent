@@ -3,4 +3,4 @@
 name = "echo-tab"
 kind = "cli"
 command = ["uv", "run", "relay", "echo", "left\tright"]
-expect_stdout = "left\tright\n"
+expect_stdout_exact = "left\tright\n"

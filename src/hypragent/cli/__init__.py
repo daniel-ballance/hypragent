@@ -7,7 +7,6 @@ import typer
 from hypragent import __version__
 from hypragent.cli.checks_cmd import register_slice2_commands
 from hypragent.cli.commits_cmd import commits_app
-from hypragent.cli.common import console
 from hypragent.cli.hooks_cmd import hooks_app
 from hypragent.cli.init_cmd import register_init_command
 from hypragent.cli.live_cmd import register_live_command
@@ -32,7 +31,7 @@ app.add_typer(hooks_app, name="hooks")
 @app.command()
 def version() -> None:
     """Print the installed `hypragent` version."""
-    console.print(f"hypragent {__version__}")
+    typer.echo(f"hypragent {__version__}")
 
 
 register_init_command(app)

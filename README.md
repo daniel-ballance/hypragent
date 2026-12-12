@@ -65,6 +65,39 @@ before the fix. Run that example again after the change.
 | 3 | Configured live scenarios such as invoking the installed CLI. |
 | 4 | Configured import, bundle and benchmark budgets. |
 
+### Check the actual CLI output
+
+Add live targets to `pyproject.toml` and run `hypragent live --json`. For
+instance, these checks exercise narrow terminals and a rejected request.
+
+```toml
+[[tool.hypragent.live.targets]]
+name = "version-narrow"
+kind = "cli"
+command = ["uv", "run", "relay", "version"]
+env = { COLUMNS = "9", FORCE_COLOR = "1" }
+expect_stdout_exact = "relay 0.1.0\n"
+
+[[tool.hypragent.live.targets]]
+name = "reject-bad-input"
+kind = "cli"
+command = ["uv", "run", "relay", "--invalid"]
+expect_exit_code = 2
+expect_stdout_exact = ""
+expect_stderr = "--invalid"
+forbid_stderr = ["Traceback"]
+```
+
+- Commands default to exit code zero. Timeouts, signals and startup failures
+  always fail. Environment overrides apply to one target and use string values.
+- `expect_stdout` and `expect_stderr` look for substrings. The `_exact` fields
+  compare UTF-8 bytes, including tabs, color escapes and trailing newlines.
+  Choose one mode per stream. Use `forbid_stdout` or `forbid_stderr` to reject
+  any listed string. Keep secrets out of checked-in targets and command logs.
+- API and web targets use `expect_status` and apply stdout rules to the response
+  body. An exact or forbidden-string check fails if the body exceeds 1,000,000
+  bytes. Exit and stderr checks apply to commands and CLIs.
+
 ### Review exceptions
 
 - Function size and nesting limits apply to Python. Test source reads and

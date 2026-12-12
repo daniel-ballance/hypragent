@@ -234,7 +234,10 @@ def test_greenfield_cli_init_composes_with_uv_and_is_idempotent(tmp_path: Path) 
     assert parsed["tool"]["hypragent"]["boundaries"]["forbid_imports"][0]["from"] == (
         "src/cool_cli"
     )
-    assert parsed["tool"]["hypragent"]["live"]["targets"][0]["name"] == "cli-version"
+    live = parsed["tool"]["hypragent"]["live"]["targets"][0]
+    assert live["name"] == "cli-version"
+    assert live["expect_stdout_exact"] == "cool-cli 0.1.0\n"
+    assert live["env"] == {"COLUMNS": "9", "FORCE_COLOR": "1"}
     assert parsed["tool"]["hypragent"]["perf"]["import_budgets"][0]["name"] == (
         "leaf-import"
     )

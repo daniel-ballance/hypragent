@@ -63,6 +63,11 @@ passed the other 16 relevant solutions. These examples were selected after
 observing the failures. Their results demonstrate detection on this sample.
 The effect on future agent behavior remains unmeasured.
 
+The linked examples now use exact output and per-target environment overrides.
+Replaying them on the same 24 archived submissions reproduced every outcome
+in the original follow-up. The original trial configuration and scores are
+unchanged.
+
 **Recommendation** Keep the gate lightweight. Make literal CLI output
 predictable in the starter and add an installed-command example for the
 behavior a project promises. Test the idea on new tasks before introducing
