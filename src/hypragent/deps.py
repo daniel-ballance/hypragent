@@ -36,6 +36,7 @@ class DependencyStatus(BaseModel):
     ecosystem: Ecosystem
     name: str
     locked_version: str | None = None
+    locked_versions: list[str] = Field(default_factory=list)
     latest_version: str | None = None
     outdated: bool = False
     shims: list[ShimEntry] = Field(default_factory=list)
@@ -55,20 +56,20 @@ def _norm_py_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).strip("-").lower()
 
 
-def _read_uv_lock_versions(lock_path: Path) -> dict[str, str]:
+def _read_uv_lock_versions(lock_path: Path) -> dict[str, list[str]]:
     if not lock_path.is_file():
         return {}
     parsed = tomllib.loads(lock_path.read_text(encoding="utf-8"))
     packages = parsed.get("package")
     if not isinstance(packages, list):
         return {}
-    versions: dict[str, str] = {}
+    versions: dict[str, list[str]] = {}
     for pkg in packages:
         if isinstance(pkg, dict):
             name = pkg.get("name")
             version = pkg.get("version")
             if isinstance(name, str) and isinstance(version, str):
-                versions[_norm_py_name(name)] = version
+                versions.setdefault(_norm_py_name(name), []).append(version)
     return versions
 
 
@@ -159,11 +160,11 @@ def _parse_pnpm_root_importers(lines: list[str]) -> dict[str, str]:
     return versions
 
 
-def _read_pnpm_lock_versions(lock_path: Path) -> dict[str, str]:
+def _read_pnpm_lock_versions(lock_path: Path) -> dict[str, list[str]]:
     if not lock_path.is_file():
         return {}
     lines = lock_path.read_text(encoding="utf-8").splitlines()
-    versions: dict[str, str] = {}
+    versions: dict[str, list[str]] = {}
     in_packages = False
     for line in lines:
         stripped = line.strip()
@@ -177,9 +178,9 @@ def _read_pnpm_lock_versions(lock_path: Path) -> dict[str, str]:
         match = _PNPM_PKG_RE.match(line)
         if match:
             name, ver = match.group(1).strip(), match.group(2).strip()
-            versions.setdefault(name, ver)
+            versions.setdefault(name, []).append(ver)
     # Root importer versions take precedence over multi-version `packages:` entries.
-    versions.update(_parse_pnpm_root_importers(lines))
+    versions.update({k: [v] for k, v in _parse_pnpm_root_importers(lines).items()})
     return versions
 
 
@@ -239,7 +240,6 @@ def _fetch_npm_latest(name: str) -> str | None:
 
 def _audit_python_deps(
     root: Path,
-    shims: list[ShimEntry],
     shims_by_pkg: dict[str, list[ShimEntry]],
     *,
     offline: bool,
@@ -248,12 +248,10 @@ def _audit_python_deps(
 ) -> None:
     locked_py = _read_uv_lock_versions(root / "uv.lock")
     direct_py = set(_read_direct_python_deps(root / "pyproject.toml"))
-    for entry in shims:
-        norm = _norm_py_name(entry.package)
-        if norm in locked_py:
-            direct_py.add(norm)
+    direct_py.update(shims_by_pkg.keys() & locked_py.keys())
     for name in sorted(direct_py):
-        locked = locked_py.get(name)
+        versions = locked_py.get(name, [])
+        locked = versions[-1] if versions else None
         latest = None if offline else _fetch_pypi_latest(name)
         outdated = latest is not None and locked is not None and latest != locked
         pkg_shims = shims_by_pkg.get(name, [])
@@ -267,6 +265,7 @@ def _audit_python_deps(
                 ecosystem="python",
                 name=name,
                 locked_version=locked,
+                locked_versions=versions,
                 latest_version=latest,
                 outdated=outdated,
                 shims=pkg_shims,
@@ -276,7 +275,6 @@ def _audit_python_deps(
 
 def _audit_npm_deps(
     ts_root: Path,
-    shims: list[ShimEntry],
     shims_by_pkg: dict[str, list[ShimEntry]],
     *,
     offline: bool,
@@ -286,12 +284,13 @@ def _audit_npm_deps(
     locked_npm = _read_pnpm_lock_versions(ts_root / "pnpm-lock.yaml")
     locked_npm_lower = {k.lower(): k for k in locked_npm}
     direct_npm = set(_read_direct_npm_deps(ts_root / "package.json"))
-    for entry in shims:
-        canonical = locked_npm_lower.get(entry.package.lower())
+    for key in shims_by_pkg:
+        canonical = locked_npm_lower.get(key)
         if canonical is not None:
             direct_npm.add(canonical)
     for name in sorted(direct_npm):
-        locked = locked_npm.get(name)
+        versions = locked_npm.get(name, [])
+        locked = versions[0] if versions else None
         latest = None if offline else _fetch_npm_latest(name)
         outdated = latest is not None and locked is not None and latest != locked
         pkg_shims = shims_by_pkg.get(name.lower(), [])
@@ -305,11 +304,43 @@ def _audit_npm_deps(
                 ecosystem="npm",
                 name=name,
                 locked_version=locked,
+                locked_versions=versions,
                 latest_version=latest,
                 outdated=outdated,
                 shims=pkg_shims,
             )
         )
+
+
+def _release(value: str) -> tuple[int, ...] | None:
+    """Compare numeric releases only. A prerelease needs human interpretation."""
+    if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,12})*", value):
+        return None
+    parts = [int(part) for part in value.split(".")]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def _retirement_warnings(dep: DependencyStatus) -> list[str]:
+    warnings = []
+    if not dep.shims or not dep.locked_versions:
+        return warnings
+    releases = [_release(version) for version in dep.locked_versions]
+    for shim in dep.shims:
+        review_at = shim.review_at
+        if review_at is None:
+            continue
+        threshold = _release(review_at)
+        if threshold is not None and all(
+            version is not None and version >= threshold for version in releases
+        ):
+            warnings.append(
+                f"{shim.path}:{shim.line} SHIM({shim.package}) reached its review "
+                f"threshold ({review_at}, locked {', '.join(dep.locked_versions)}). "
+                "Re-test without the shim and remove it or revise the condition."
+            )
+    return warnings
 
 
 def audit_dependencies(
@@ -322,13 +353,13 @@ def audit_dependencies(
     """Inspect locked dependency versions and join them against active `SHIM()` tags."""
     root = resolve_project_root(project_root)
     shims = index_shims(root, config)
-    shims_by_pkg: dict[str, list[ShimEntry]] = {}
+    python_shims: dict[str, list[ShimEntry]] = {}
+    npm_shims: dict[str, list[ShimEntry]] = {}
     for entry in shims:
-        norm = _norm_py_name(entry.package)
-        lower = entry.package.lower()
-        shims_by_pkg.setdefault(norm, []).append(entry)
-        if lower != norm:
-            shims_by_pkg.setdefault(lower, []).append(entry)
+        if entry.path.endswith(".py"):
+            python_shims.setdefault(_norm_py_name(entry.package), []).append(entry)
+        else:
+            npm_shims.setdefault(entry.package.lower(), []).append(entry)
 
     statuses: list[DependencyStatus] = []
     warnings: list[str] = []
@@ -336,8 +367,7 @@ def audit_dependencies(
     if "python" in config.stacks:
         _audit_python_deps(
             root,
-            shims,
-            shims_by_pkg,
+            python_shims,
             offline=offline,
             statuses=statuses,
             warnings=warnings,
@@ -347,8 +377,7 @@ def audit_dependencies(
         ts_root = root if config.web_dir == "." else root / config.web_dir
         _audit_npm_deps(
             ts_root,
-            shims,
-            shims_by_pkg,
+            npm_shims,
             offline=offline,
             statuses=statuses,
             warnings=warnings,
@@ -371,6 +400,8 @@ def audit_dependencies(
         for dep in statuses
         if dep.locked_version is None
     )
+    for dep in statuses:
+        warnings.extend(_retirement_warnings(dep))
     matched = {(s.path, s.line) for dep in statuses for s in dep.shims}
     warnings.extend(
         f"{s.path}:{s.line} SHIM({s.package}) has no matching locked dependency."

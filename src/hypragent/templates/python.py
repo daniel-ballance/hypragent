@@ -99,6 +99,8 @@ def render_agents_md(
         f"- Treat `pyproject.toml`{web_note}, `Makefile`, and `.vscode/` as the\n"
         "  source of truth for config, boundaries, and editor parity.\n"
         "- Exercise the requested behavior with a focused example or regression test.\n"
+        "- Prefer public APIs. Isolate dependency workarounds in `_shims/` with\n"
+        "  `SHIM(package): reason` and `Remove when: package >= X.Y` comments.\n"
         "- Run `make check` during development and `make gate-full` before delivery.\n"
         "  Report what the example demonstrated and any relevant coverage gaps.\n"
         "- Use Conventional Commits. Run `make check-commits` once a base branch\n"

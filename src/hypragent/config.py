@@ -286,6 +286,7 @@ class ShimsConfig(BaseModel):
     quarantine_dirs: list[str] = Field(default_factory=lambda: ["_shims"])
     require_remove_when: bool = True
     require_tag_on_setattr: bool = True
+    require_tag_on_import_patch: bool = True
 
 
 class GateConfig(BaseModel):

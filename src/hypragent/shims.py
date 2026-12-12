@@ -1,29 +1,40 @@
-"""Live `SHIM(<pkg>):` quarantine scanner and escape-hatch auditor."""
+"""Index dependency workarounds and audit imported-object mutations."""
 
 from __future__ import annotations
 
-import ast
 import io
 import re
 import tokenize
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, computed_field
 
 from hypragent.config import (
     HypragentConfig,
+    ShimsConfig,
     discover_source_files,
     resolve_project_root,
 )
 from hypragent.diagnostics import CheckReport, Diagnostic
+from hypragent.patches import find_patches
 
-_SHIM_TAG_RE = re.compile(r"(?:#|//|/\*)\s*SHIM\(([^)]+)\):\s*(.*)")
-_REMOVE_WHEN_RE = re.compile(r"Remove when:\s*(.+)", re.IGNORECASE)
-_ESCAPE_TAG_RE = re.compile(r"\b(?:SHIM|ESCAPE)\(")
+_TAG = re.compile(r"(SHIM|ESCAPE)\(([^)]+)\):\s*(.*)")
+_PACKAGE = re.compile(r"(?:@[\w.-]+/)?[\w][\w.-]*")
+_REMOVE = re.compile(r"Remove when:\s*(.*)", re.IGNORECASE)
+_PLACEHOLDER = re.compile(
+    r"(?:never|todo|tbd|later|eventually|someday|unknown|n/?a|none|fixme|permanent)"
+    r"[\s.!?]*|.*>=\s*(?:x(?:\.y)?|tbd|todo|\?+)",
+    re.IGNORECASE,
+)
+# Skip JS strings before matching comments. Preserve the original line numbers.
+_JS_TOKENS = re.compile(
+    r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|"""
+    r"`(?:\\.|[^`\\])*`|(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)"
+)
 
 
 class ShimEntry(BaseModel):
-    """One indexed `SHIM(<pkg>):` annotation found in source code."""
+    """One dependency workaround and its retirement condition."""
 
     package: str
     path: str
@@ -32,140 +43,207 @@ class ShimEntry(BaseModel):
     remove_when: str | None = None
     quarantined: bool = False
 
+    @computed_field
+    @property
+    def review_at(self) -> str | None:
+        """A numeric review threshold is distinct from free-form retirement prose."""
+        if self.remove_when is None:
+            return None
+        match = re.fullmatch(
+            rf"{re.escape(self.package)}\s*>=\s*([0-9]+(?:\.[0-9]+)*)(?:\s+.*)?",
+            self.remove_when,
+            re.IGNORECASE,
+        )
+        return self.remove_when[match.start(1) : match.end(1)] if match else None
+
+
+class EscapeEntry(BaseModel):
+    """An explicitly justified exception, visible in gate evidence."""
+
+    path: str
+    line: int
+    reason: str
+
+
+class ShimReport(CheckReport):
+    shims: list[ShimEntry] = Field(default_factory=list)
+    escapes: list[EscapeEntry] = Field(default_factory=list)
+
 
 def _is_quarantined(rel_path: str, quarantine_dirs: list[str]) -> bool:
-    parts = Path(rel_path).parts
-    for qdir in quarantine_dirs:
-        cleaned = qdir.strip("/")
-        if not cleaned:
-            continue
-        if cleaned in parts or rel_path.startswith(f"{cleaned}/"):
-            return True
-    return False
-
-
-def _find_object_setattr_lines(text: str) -> list[int]:
-    """Return 1-based lines of actual `object.__setattr__(...)` calls in Python AST."""
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return []
-    lines = [
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "__setattr__"
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "object"
-    ]
-    return sorted(set(lines))
+    parts = Path(rel_path).parent.parts
+    return any(
+        directory in parts or rel_path.startswith(f"{directory}/")
+        for raw in quarantine_dirs
+        if (directory := raw.strip("/"))
+    )
 
 
 def _comment_lines(path: Path, text: str) -> list[str]:
-    lines = text.splitlines()
-    if path.suffix != ".py":
-        return lines
-    comments = [""] * len(lines)
-    try:
-        for token in tokenize.generate_tokens(io.StringIO(text).readline):
-            if token.type == tokenize.COMMENT:
-                comments[token.start[0] - 1] = token.string
-    except (tokenize.TokenError, SyntaxError):
-        # Hygiene reports invalid source separately.
+    comments = [""] * len(text.splitlines())
+    if path.suffix == ".py":
+        try:
+            for token in tokenize.generate_tokens(io.StringIO(text).readline):
+                if token.type == tokenize.COMMENT:
+                    comments[token.start[0] - 1] = token.string[1:].strip()
+        except (tokenize.TokenError, SyntaxError):
+            pass  # Hygiene reports invalid source separately.
         return comments
+
+    offset = line = 0
+    for match in _JS_TOKENS.finditer(text):
+        if match["comment"] is None:
+            continue
+        line += text.count("\n", offset, match.start())
+        offset = match.start()
+        block = match["comment"][2:].removesuffix("*/")
+        for index, part in enumerate(block.splitlines(), line):
+            comments[index] = part.strip().lstrip("*").strip()
     return comments
 
 
-def index_shims(project_root: Path, config: HypragentConfig) -> list[ShimEntry]:
-    """Scan source roots and return all indexed `SHIM(<pkg>):` entries."""
-    root = resolve_project_root(project_root)
-    entries: list[ShimEntry] = []
-    for path in discover_source_files(root, config, include_tests=False):
-        rel_path = path.relative_to(root).as_posix()
-        lines = _comment_lines(path, path.read_text(encoding="utf-8"))
-        for idx, line in enumerate(lines, start=1):
-            match = _SHIM_TAG_RE.search(line)
-            if not match:
+def _meaningful(text: str) -> bool:
+    return any(c.isalnum() for c in text) and not _PLACEHOLDER.fullmatch(text.strip())
+
+
+def _retirement(comments: list[str], line: int, summary: str) -> tuple[str, str | None]:
+    if match := _REMOVE.search(summary):
+        return summary[: match.start()].strip(), summary[match.start(1) :].strip()
+    for comment in comments[line : line + 3]:
+        if comment.startswith(("SHIM(", "ESCAPE(")):
+            break
+        if match := _REMOVE.match(comment):
+            return summary, comment[match.start(1) :].strip()
+    return summary, None
+
+
+def _index_file(
+    path: str, text: str, settings: ShimsConfig, report: ShimReport
+) -> set[int]:
+    comments = _comment_lines(Path(path), text)
+    source = text.splitlines()
+    covered: set[int] = set()
+    for line, comment in enumerate(comments, 1):
+        if not comment.startswith(("SHIM(", "ESCAPE(")):
+            continue
+        match = _TAG.fullmatch(comment)
+        if match is not None:
+            kind, subject, summary = (part.strip() for part in match.groups())
+            if kind == "ESCAPE" and _meaningful(subject):
+                reason = f"{subject}: {summary}" if summary else subject
+                report.escapes.append(EscapeEntry(path=path, line=line, reason=reason))
+                covered.add(line)
+                if source[line - 1].lstrip().startswith("#"):
+                    covered.add(line + 1)
                 continue
-            pkg = match.group(1).strip()
-            summary = match.group(2).strip()
-            window = "\n".join(lines[idx - 1 : min(len(lines), idx + 3)])
-            rm_match = _REMOVE_WHEN_RE.search(window)
-            remove_when = rm_match.group(1).strip() if rm_match else None
-            entries.append(
-                ShimEntry(
-                    package=pkg,
-                    path=rel_path,
-                    line=idx,
-                    summary=summary,
-                    remove_when=remove_when,
-                    quarantined=_is_quarantined(rel_path, config.shims.quarantine_dirs),
+            summary, condition = _retirement(comments, line, summary)
+            if kind == "SHIM" and _PACKAGE.fullmatch(subject) and _meaningful(summary):
+                report.shims.append(
+                    ShimEntry(
+                        package=subject,
+                        path=path,
+                        line=line,
+                        summary=summary,
+                        remove_when=condition,
+                        quarantined=_is_quarantined(path, settings.quarantine_dirs),
+                    )
+                )
+                covered.update(range(line, line + 5))
+                continue
+        report.diagnostics.append(
+            Diagnostic(
+                rule="shims:invalid-tag",
+                path=path,
+                line=line,
+                message="Incomplete shim or escape annotation.",
+                hint="Use SHIM(package): reason or ESCAPE(reason): with a real reason.",
+            )
+        )
+    return covered
+
+
+def _check_writes(
+    path: str, text: str, covered: set[int], settings: ShimsConfig
+) -> list[Diagnostic]:
+    diagnostics = []
+    for patch in find_patches(text):
+        if patch.imported and settings.require_tag_on_import_patch:
+            rule = "shims:untagged-import-patch"
+            message = f"`{patch.operation}` mutates an imported object."
+        else:
+            if not settings.require_tag_on_setattr or not patch.operation.startswith(
+                "object.__"
+            ):
+                continue
+            rule = "shims:untagged-setattr"
+            message = f"`{patch.operation}` bypasses normal attribute access."
+        if patch.line not in covered:
+            diagnostics.append(
+                Diagnostic(
+                    rule=rule,
+                    path=path,
+                    line=patch.line,
+                    message=message,
+                    hint=(
+                        "Prefer a public API. Isolate a dependency patch with "
+                        "SHIM(package): reason and Remove when:. For intentional "
+                        "non-shim writes, use ESCAPE(reason): here or one line above."
+                    ),
                 )
             )
-    return entries
+    return diagnostics
 
 
-def check_shims(project_root: Path, config: HypragentConfig) -> CheckReport:
-    """Validate `SHIM(<pkg>):` tags, quarantine dirs, and `object.__setattr__`."""
-    root = resolve_project_root(project_root)
-    diagnostics: list[Diagnostic] = []
-    entries = index_shims(root, config)
+def _scan(root: Path, config: HypragentConfig, *, check_writes: bool) -> ShimReport:
+    report = ShimReport(check="shims", ok=True)
+    settings = config.shims
+    for path in discover_source_files(root, config, include_tests=False):
+        relative = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8")
+        covered = _index_file(relative, text, settings, report)
+        if check_writes and path.suffix == ".py":
+            report.diagnostics.extend(_check_writes(relative, text, covered, settings))
+    return report
 
-    for entry in entries:
-        if config.shims.require_remove_when and (
-            entry.remove_when is None or entry.remove_when == ""
+
+def index_shims(project_root: Path, config: HypragentConfig) -> list[ShimEntry]:
+    """Return the same shim inventory used by the gate, without parsing Python ASTs."""
+    return _scan(resolve_project_root(project_root), config, check_writes=False).shims
+
+
+def check_shims(project_root: Path, config: HypragentConfig) -> ShimReport:
+    """Check source mutations, quarantine and retirement conditions."""
+    report = _scan(resolve_project_root(project_root), config, check_writes=True)
+    for entry in report.shims:
+        if config.shims.require_remove_when and not _meaningful(
+            entry.remove_when or ""
         ):
-            diagnostics.append(
+            report.diagnostics.append(
                 Diagnostic(
                     rule="shims:missing-remove-when",
                     path=entry.path,
                     line=entry.line,
-                    message=(
-                        f"`SHIM({entry.package})` is missing a `Remove when:` "
-                        "retirement condition."
+                    message=f"SHIM({entry.package}) needs a removal condition.",
+                    hint=(
+                        "Within three lines add a verifiable condition, e.g. "
+                        f"Remove when: {entry.package} >= X.Y"
                     ),
                 )
             )
         if not entry.quarantined:
-            diagnostics.append(
+            report.diagnostics.append(
                 Diagnostic(
                     rule="shims:unquarantined",
                     path=entry.path,
                     line=entry.line,
                     message=(
-                        f"`SHIM({entry.package})` should be isolated under "
+                        f"Isolate SHIM({entry.package}) under "
                         f"{', '.join(config.shims.quarantine_dirs)}/."
                     ),
                 )
             )
-
-    if config.shims.require_tag_on_setattr:
-        for path in discover_source_files(root, config, include_tests=False):
-            if path.suffix != ".py":
-                continue
-            rel_path = path.relative_to(root).as_posix()
-            text = path.read_text(encoding="utf-8")
-            lines = _comment_lines(path, text)
-            for idx in _find_object_setattr_lines(text):
-                context = "\n".join(lines[max(0, idx - 5) : idx])
-                if not _ESCAPE_TAG_RE.search(context):
-                    diagnostics.append(
-                        Diagnostic(
-                            rule="shims:untagged-setattr",
-                            path=rel_path,
-                            line=idx,
-                            message=(
-                                "`object.__setattr__` requires a nearby "
-                                "`SHIM(<pkg>):` or `ESCAPE(<reason>):` comment."
-                            ),
-                        )
-                    )
-
-    return CheckReport(
-        check="shims",
-        stage=1,
-        ok=not diagnostics,
-        diagnostics=diagnostics,
-        summary=f"Indexed {len(entries)} shim(s).",
+    report.ok = not report.diagnostics
+    report.summary = (
+        f"Indexed {len(report.shims)} shim(s) and {len(report.escapes)} escape(s)."
     )
+    return report

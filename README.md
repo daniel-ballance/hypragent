@@ -103,11 +103,46 @@ forbid_stderr = ["Traceback"]
 - Function size and nesting limits apply to Python. Test source reads and
   sleep calls belong to `hypragent tests`. Document exceptions on the same
   or preceding line with `ALLOW_SOURCE_READ: reason` or `ALLOW_SLEEP: reason`.
-- Isolate workarounds in `_shims/` with a `SHIM(package): reason` comment
-  and a `Remove when:` condition. The scanner relies on these tags.
 - `hypragent verify --mark-synced` runs configured checkers before stamping
   clean, committed source. For a mutation check, `verify --check-bite` requires
   the checker to pass on a clean copy and exit 1 on the mutation.
+
+### Dependency workarounds
+
+A shim is temporary code that compensates for a dependency bug or missing
+behavior. Prefer the dependency's public API. If a workaround is necessary,
+isolate it under `_shims/` and add a regression test that shows why it exists.
+Use the locked distribution name, which can differ from its import name.
+
+```python
+# src/app/_shims/example.py
+import example
+
+# SHIM(example): Preserve duplicate headers dropped by the upstream parser.
+# Remove when: example >= 2.10
+example.parse_headers = preserve_duplicates
+```
+
+- `hypragent shims --json` lists workarounds and justified exceptions.
+  Use a real comment, with `Remove when:` on the same line or within the next
+  three lines. Empty reasons and placeholders such as `never` and `TBD` fail.
+- Stage 1 checks Python attribute writes and deletes on imported objects,
+  including simple aliases and `setattr` calls. It also checks direct
+  `object.__setattr__` and `object.__delattr__` calls on local objects.
+  Put the shim tag on the write or within four lines above it. For deliberate
+  non-shim mutations, explain why with a comment such as
+  `# ESCAPE(initialize frozen instance):` on the same or preceding line.
+- `hypragent deps --offline --strict` and the full gate require review when
+  the lock reaches a numeric `package >= version` threshold. Reproduce the
+  original failure without the patch. Remove it if the test passes, or
+  document what still fails and update the condition. Review uses the pnpm
+  root resolution where available, otherwise all locked versions must qualify.
+  Prose conditions and prereleases need manual review.
+- TypeScript uses `//` or `/* */` tags. Mutation detection is Python-only and
+  cannot infer every runtime patch or the truth of a justification. Tests
+  are excluded. Configure `quarantine_dirs`, `require_remove_when`,
+  `require_tag_on_import_patch` and `require_tag_on_setattr` under
+  `[tool.hypragent.shims]` or the equivalent `package.json` section.
 
 ### CI
 

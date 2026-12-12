@@ -62,7 +62,7 @@ def shims_cmd(
         bool, typer.Option("--json", help="Emit machine-readable JSON output.")
     ] = False,
 ) -> None:
-    """Audit `SHIM(<pkg>):` quarantine, `Remove when:` notes, and escape hatches."""
+    """Check Python patches, shim quarantine and removal conditions."""
     from hypragent.config import load_config
     from hypragent.shims import check_shims
 
@@ -88,7 +88,7 @@ def deps_cmd(
         bool,
         typer.Option(
             "--strict",
-            help="Fail on gaps in lock coverage or outdated shimmed dependencies.",
+            help="Fail on lock gaps or shims due for review.",
         ),
     ] = False,
     as_json: Annotated[

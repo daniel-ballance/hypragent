@@ -258,6 +258,9 @@ def test_greenfield_pure_typescript_cli_and_api_profiles(tmp_path: Path) -> None
     assert cli_res.mode == "greenfield"
     assert (cli_dir / "src" / "cli.ts").is_file()
     assert (cli_dir / "src" / "cli.test.ts").is_file()
+    agents = (cli_dir / "AGENTS.md").read_text(encoding="utf-8")
+    assert "SHIM(package): reason" in agents
+    assert "Remove when: package >= X.Y" in agents
     cli_pkg = json.loads((cli_dir / "package.json").read_text(encoding="utf-8"))
     assert cli_pkg["bin"] == {"ts-cli": "./dist/cli.js"}
     live = cli_pkg["hypragent"]["live"]["targets"][0]

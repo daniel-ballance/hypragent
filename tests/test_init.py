@@ -196,6 +196,8 @@ def test_greenfield_cli_init_composes_with_uv_and_is_idempotent(tmp_path: Path) 
     assert (target / "AGENTS.md").is_file()
     agents_text = (target / "AGENTS.md").read_text(encoding="utf-8")
     assert "Conventional Commits" in agents_text
+    assert "SHIM(package): reason" in agents_text
+    assert "Remove when: package >= X.Y" in agents_text
     assert "make check" in agents_text
     assert (target / "Makefile").is_file()
     for hook_name in ("commit-msg", "prepare-commit-msg"):
