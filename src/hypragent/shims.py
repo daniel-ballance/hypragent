@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import io
 import re
+import tokenize
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -60,13 +62,28 @@ def _find_object_setattr_lines(text: str) -> list[int]:
     return sorted(set(lines))
 
 
+def _comment_lines(path: Path, text: str) -> list[str]:
+    lines = text.splitlines()
+    if path.suffix != ".py":
+        return lines
+    comments = [""] * len(lines)
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.COMMENT:
+                comments[token.start[0] - 1] = token.string
+    except (tokenize.TokenError, SyntaxError):
+        # Hygiene reports invalid source separately.
+        return comments
+    return comments
+
+
 def index_shims(project_root: Path, config: HypragentConfig) -> list[ShimEntry]:
     """Scan source roots and return all indexed `SHIM(<pkg>):` entries."""
     root = resolve_project_root(project_root)
     entries: list[ShimEntry] = []
     for path in discover_source_files(root, config, include_tests=False):
         rel_path = path.relative_to(root).as_posix()
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = _comment_lines(path, path.read_text(encoding="utf-8"))
         for idx, line in enumerate(lines, start=1):
             match = _SHIM_TAG_RE.search(line)
             if not match:
@@ -129,7 +146,7 @@ def check_shims(project_root: Path, config: HypragentConfig) -> CheckReport:
                 continue
             rel_path = path.relative_to(root).as_posix()
             text = path.read_text(encoding="utf-8")
-            lines = text.splitlines()
+            lines = _comment_lines(path, text)
             for idx in _find_object_setattr_lines(text):
                 context = "\n".join(lines[max(0, idx - 5) : idx])
                 if not _ESCAPE_TAG_RE.search(context):

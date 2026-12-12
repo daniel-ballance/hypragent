@@ -306,3 +306,101 @@ def test_verify_check_bite_isolates_venv_pth_and_prefers_mutated_copy(
     assert report.targets[0].bite_checked is True
     assert report.targets[0].bite_caught is True
     assert pth_file.read_text(encoding="utf-8") == original_pth
+
+
+def test_sync_checks_every_target_before_writing(tmp_path: Path) -> None:
+    _init_git_repo(tmp_path)
+    (tmp_path / "source.py").write_text("x = 1\n")
+    targets = []
+    for name, code in (("first", 0), ("second", 1)):
+        (tmp_path / name).write_text("# Covers: source.py\n")
+        targets.append(
+            VerifyTarget(
+                name=name,
+                spec=name,
+                command=[sys.executable, "-c", f"raise SystemExit({code})"],
+            )
+        )
+    _git_commit_all(tmp_path, "test: add two targets")
+    config = HypragentConfig(verify=VerifyConfig(targets=targets))
+    with pytest.raises(ValueError, match="second failed"):
+        mark_verify_synced(tmp_path, config)
+    assert (tmp_path / "first").read_text() == "# Covers: source.py\n"
+    assert (tmp_path / "second").read_text() == "# Covers: source.py\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "checker", "expected"),
+    [
+        ("def run(): return 1", ["git", "rev-parse", "--is-inside-work-tree"], None),
+        ("VALUE = 1", [sys.executable, "-c", "pass"], None),
+        (
+            "class A:\n    def run(self): return 1",
+            [sys.executable, "-c", "import source; assert source.A().run() == 1"],
+            True,
+        ),
+        (
+            "def run(): return 1",
+            [
+                sys.executable,
+                "-c",
+                "import source\ntry: source.run()\n"
+                "except RuntimeError: raise SystemExit(2)",
+            ],
+            None,
+        ),
+        (
+            "def run(): return 1",
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path\n"
+                "if not Path('.git').exists(): Path('marker').touch(exist_ok=False)",
+            ],
+            False,
+        ),
+        ("def run(): return 1", [], None),
+    ],
+)
+def test_bite_requires_a_passing_control_and_detected_mutation(
+    tmp_path: Path, source: str, checker: list[str], expected: bool | None
+) -> None:
+    _init_git_repo(tmp_path)
+    path = tmp_path / "source.py"
+    path.write_text(source)
+    sha = _git_commit_all(tmp_path, "test: add source")
+    (tmp_path / "spec").write_text(f"# Covers: source.py\n# Synced-To: {sha}\n")
+    target = VerifyTarget(name="control", spec="spec", command=checker)
+    cfg = HypragentConfig(verify=VerifyConfig(targets=[target]))
+    report = check_verify(tmp_path, cfg, check_bite=True)
+    assert report.ok == (expected is True)
+    assert report.targets[0].bite_caught is expected
+    if expected is None:
+        assert report.diagnostics[0].rule == "verify:inconclusive"
+    assert path.read_text() == source
+
+
+def test_sync_preserves_spec_edits_from_checker(tmp_path: Path) -> None:
+    _init_git_repo(tmp_path)
+    (tmp_path / "source.py").write_text("x = 1\n")
+    spec = tmp_path / "spec"
+    spec.write_text("# Covers: source.py")
+    sha = _git_commit_all(tmp_path, "test: add source")
+    target = VerifyTarget(
+        name="writer",
+        spec="spec",
+        command=[
+            sys.executable,
+            "-c",
+            "from pathlib import Path; "
+            "Path('spec').write_text('# Covers: source.py\\nnew')",
+        ],
+    )
+    cfg = HypragentConfig(verify=VerifyConfig(targets=[target]))
+    with pytest.raises(ValueError, match="changed during verification"):
+        mark_verify_synced(tmp_path, cfg)
+    assert spec.read_text() == "# Covers: source.py\nnew"
+    spec.write_text("# Covers: source.py")
+    cfg.verify.targets[0].command = []
+    mark_verify_synced(tmp_path, cfg)
+    assert spec.read_text() == f"# Covers: source.py\n# Synced-To: {sha}\n"

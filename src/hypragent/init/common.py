@@ -18,8 +18,8 @@ from hypragent.config import (
     WebFramework,
     default_stacks,
 )
-from hypragent.fs import atomic_write_text
-from hypragent.gate import clean_subprocess_env, run_stage1_gate
+from hypragent.fs import atomic_write_text, clean_subprocess_env
+from hypragent.gate import run_stage1_gate
 from hypragent.hooks import HookPlan, is_inside_git_worktree
 
 PrimaryStack = Literal["auto", "python", "typescript"]
@@ -313,11 +313,17 @@ def run_init_verification(
     if not enabled or dry_run:
         return True, False, [], None, None
     gate = run_stage1_gate(root, config, include_sync=True, fail_fast=True)
-    passed = [step.name for step in gate.steps if step.ok]
+    passed = [step.name for step in gate.steps if step.status == "pass"]
     if gate.ok:
         return True, True, passed, None, None
     error_detail: str | None = None
-    if gate.steps:
+    if gate.failed_step == "no checks ran":
+        error_detail = "No checks ran. Review gate.skip."
+    elif gate.steps:
         last = gate.steps[-1]
         error_detail = f"Step `{last.name}` (`{last.command}`) failed:\n{last.output}"
+    error_detail = (
+        f"{error_detail}\nSetup changes remain on disk. Review the listed files, "
+        "fix the failure and rerun hypragent gate --sync at the project root."
+    )
     return False, False, passed, gate.failed_step, error_detail

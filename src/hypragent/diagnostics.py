@@ -26,5 +26,6 @@ class CheckReport(BaseModel):
     check: str
     stage: int = 1
     ok: bool
+    skipped: bool = False
     diagnostics: list[Diagnostic] = Field(default_factory=list)
     summary: str | None = None

@@ -15,7 +15,9 @@ from pathlib import Path
 from hypragent.config import (
     HypragentConfig,
     TestsConfig,
+    detect_python_source_dirs,
     discover_source_files,
+    is_test_file,
     resolve_project_root,
 )
 from hypragent.diagnostics import CheckReport, Diagnostic
@@ -27,16 +29,7 @@ _TS_TOKENS = re.compile(
     r"""//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`"""
     r"|(?<![\w$])(?:setTimeout|import\.meta\.glob|readFileSync)\s*\(|[()]|\braw\b"
 )
-_TS_SOURCE_PATH = re.compile(r"(?:^|[/\\])src[/\\]")
 _DURATION = re.compile(r"^[ \t]*(\d+(?:\.\d+)?)s[ \t]+call[ \t]+(.+)$", re.M)
-
-
-def _is_test(path: Path) -> bool:
-    return (
-        "tests" in path.parts[:-1]
-        or path.match("test_*.py")
-        or path.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"))
-    )
 
 
 def _calls_in_scope(
@@ -81,30 +74,36 @@ def _name(node: ast.expr, aliases: dict[str, str]) -> str:
     return ""
 
 
-def _source_path(node: ast.expr, aliases: dict[str, str]) -> bool:
+def _source_path(node: ast.expr, aliases: dict[str, str], roots: set[str]) -> bool:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return "src" in node.value.replace("\\", "/").split("/")
+        return bool(roots.intersection(node.value.replace("\\", "/").split("/")))
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return _source_path(node.left, aliases) or _source_path(node.right, aliases)
+        return _source_path(node.left, aliases, roots) or _source_path(
+            node.right, aliases, roots
+        )
     if isinstance(node, ast.Call):
         if isinstance(node.func, ast.Attribute) and node.func.attr == "joinpath":
-            return _source_path(node.func.value, aliases) or any(
-                _source_path(arg, aliases) for arg in node.args
+            return _source_path(node.func.value, aliases, roots) or any(
+                _source_path(arg, aliases, roots) for arg in node.args
             )
         if _name(node.func, aliases) in {"Path", "pathlib.Path", "os.path.join"}:
-            return any(_source_path(arg, aliases) for arg in node.args)
+            return any(_source_path(arg, aliases, roots) for arg in node.args)
     return False
 
 
-def _scrapes_source(call: ast.Call, name: str, aliases: dict[str, str]) -> bool:
+def _scrapes_source(
+    call: ast.Call, name: str, aliases: dict[str, str], roots: set[str]
+) -> bool:
     if name in _INSPECT:
         return True
     if name.rsplit(".", 1)[-1] not in {"open", "read_text", "read_bytes"}:
         return False
-    if isinstance(call.func, ast.Attribute) and _source_path(call.func.value, aliases):
+    if isinstance(call.func, ast.Attribute) and _source_path(
+        call.func.value, aliases, roots
+    ):
         return True
     paths = [*call.args[:1], *(kw.value for kw in call.keywords if kw.arg == "file")]
-    return any(_source_path(arg, aliases) for arg in paths)
+    return any(_source_path(arg, aliases, roots) for arg in paths)
 
 
 def _finding(rule: str, path: str, line: int) -> Diagnostic:
@@ -116,7 +115,9 @@ def _finding(rule: str, path: str, line: int) -> Diagnostic:
     return Diagnostic(rule=rule, path=path, line=line, message=message)
 
 
-def _python_checks(path: str, source: str, config: TestsConfig) -> list[Diagnostic]:
+def _python_checks(
+    path: str, source: str, config: TestsConfig, roots: set[str]
+) -> list[Diagnostic]:
     try:
         tree = ast.parse(source, filename=path)
     except SyntaxError as exc:
@@ -144,7 +145,7 @@ def _python_checks(path: str, source: str, config: TestsConfig) -> list[Diagnost
             diagnostics.append(_finding("tests:sleep-sync", path, node.lineno))
         if (
             config.forbid_source_scraping
-            and _scrapes_source(node, name, aliases)
+            and _scrapes_source(node, name, aliases, roots)
             and node.lineno not in source_escapes
             and node.lineno - 1 not in source_escapes
         ):
@@ -152,7 +153,9 @@ def _python_checks(path: str, source: str, config: TestsConfig) -> list[Diagnost
     return diagnostics
 
 
-def _ts_checks(path: str, source: str, config: TestsConfig) -> list[Diagnostic]:
+def _ts_checks(
+    path: str, source: str, config: TestsConfig, roots: set[str]
+) -> list[Diagnostic]:
     sleep_escapes: set[int] = set()
     source_escapes: set[int] = set()
     sleeps: set[int] = set()
@@ -190,7 +193,9 @@ def _ts_checks(path: str, source: str, config: TestsConfig) -> list[Diagnostic]:
             scrapes.add(start_line)
         elif "?raw" in value:
             scrapes.add(line)
-        elif enclosing == "readFileSync" and _TS_SOURCE_PATH.search(value[1:-1]):
+        elif enclosing == "readFileSync" and roots.intersection(
+            value[1:-1].replace("\\", "/").split("/")[:-1]
+        ):
             scrapes.add(start_line)
 
     diagnostics = [
@@ -214,6 +219,19 @@ def parse_pytest_durations(output: str) -> list[tuple[str, float]]:
     ]
 
 
+def duration_diagnostics(output: str, limit_ms: int) -> list[Diagnostic]:
+    """Apply the configured call-time limit to one pytest run."""
+    return [
+        Diagnostic(
+            rule="tests:slow-test",
+            path=node_id.partition("::")[0],
+            message=f"{node_id} took {ms:g} ms (limit {limit_ms} ms).",
+        )
+        for node_id, ms in parse_pytest_durations(output)
+        if ms > limit_ms
+    ]
+
+
 def _check_durations(root: Path, limit_ms: int) -> list[Diagnostic]:
     local = root / ".venv" / "bin" / "pytest"
     argv = (
@@ -232,15 +250,7 @@ def _check_durations(root: Path, limit_ms: int) -> list[Diagnostic]:
         )
     except OSError as exc:
         return [Diagnostic(rule="tests:duration-command", message=str(exc))]
-    diagnostics = [
-        Diagnostic(
-            rule="tests:slow-test",
-            path=node_id.partition("::")[0],
-            message=f"{node_id} took {ms:g} ms (limit {limit_ms} ms).",
-        )
-        for node_id, ms in parse_pytest_durations(run.stdout)
-        if ms > limit_ms
-    ]
+    diagnostics = duration_diagnostics(run.stdout, limit_ms)
     if run.returncode:
         diagnostics.append(
             Diagnostic(
@@ -260,16 +270,32 @@ def check_tests(
     files = [
         path
         for path in discover_source_files(root, config, include_tests=True)
-        if path.suffix in {".py", ".ts", ".tsx"} and _is_test(path.relative_to(root))
+        if path.suffix in {".py", ".ts", ".tsx"}
+        and is_test_file(path.relative_to(root))
     ]
     diagnostics: list[Diagnostic] = []
+    roots = {Path(d).name for d in config.source_dirs if d != "."}
+    if not roots:
+        roots.update(detect_python_source_dirs(root, include_tests=False))
+        ts_root = root / config.web_dir
+        if not (ts_root / "src").is_dir():
+            roots.update(
+                n for n in ("lib", "app", "packages") if (ts_root / n).is_dir()
+            )
+    roots.add("src")
+    rules = config.tests
+    if "forbid_source_scraping" not in rules.model_fields_set:
+        rules = rules.model_copy(
+            update={"forbid_source_scraping": config.boundaries.forbid_source_scraping}
+        )
     for path in files:
         check = _python_checks if path.suffix == ".py" else _ts_checks
         diagnostics.extend(
             check(
                 path.relative_to(root).as_posix(),
                 path.read_text(encoding="utf-8"),
-                config.tests,
+                rules,
+                roots,
             )
         )
     limit = config.tests.max_test_duration_ms
@@ -280,5 +306,6 @@ def check_tests(
         stage=1,
         ok=not diagnostics,
         diagnostics=diagnostics,
+        skipped=not files and not check_durations,
         summary=f"Audited {len(files)} test file(s).",
     )

@@ -10,7 +10,12 @@ from typing import Literal
 from pydantic import BaseModel
 
 from hypragent.config import HypragentConfig, has_typescript_stack
-from hypragent.fs import atomic_write_text, format_json, read_json_object
+from hypragent.fs import (
+    atomic_write_text,
+    format_json,
+    format_jsonc_update,
+    read_json_object,
+)
 
 PlanStatus = Literal["create", "update", "unchanged"]
 
@@ -289,10 +294,12 @@ def plan_vscode_sync(project_root: Path, config: HypragentConfig) -> list[FilePl
         managed_drift = _settings_drift(current_settings, managed_settings)
         drift = [*managed_drift, *_hardcoded_path_issues(current_settings)]
         merged_settings = merge_settings(current_settings, managed_settings)
-        rendered = format_json(merged_settings)
         current_text = settings_path.read_text(encoding="utf-8")
-        status: PlanStatus = (
-            "update" if managed_drift or current_text != rendered else "unchanged"
+        status: PlanStatus = "update" if managed_drift else "unchanged"
+        rendered = (
+            format_jsonc_update(current_text, merged_settings)
+            if managed_drift
+            else current_text
         )
     else:
         drift = ["file does not exist", *_hardcoded_path_issues(managed_settings)]
@@ -313,10 +320,12 @@ def plan_vscode_sync(project_root: Path, config: HypragentConfig) -> list[FilePl
         current_exts = read_json_object(ext_path)
         ext_drift = _extensions_drift(current_exts, required_exts)
         merged_exts = merge_extensions(current_exts, required_exts)
-        ext_rendered = format_json(merged_exts)
         ext_current_text = ext_path.read_text(encoding="utf-8")
-        ext_status: PlanStatus = (
-            "update" if ext_drift or ext_current_text != ext_rendered else "unchanged"
+        ext_status: PlanStatus = "update" if ext_drift else "unchanged"
+        ext_rendered = (
+            format_jsonc_update(ext_current_text, merged_exts)
+            if ext_drift
+            else ext_current_text
         )
     else:
         ext_drift = ["file does not exist"]

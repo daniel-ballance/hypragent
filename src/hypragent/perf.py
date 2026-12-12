@@ -320,6 +320,7 @@ def check_perf(
     )
     report = PerfReport(ok=True)
     if not (perf.import_budgets or perf.benchmarks or bundle):
+        report.skipped = True
         report.summary = (
             "No performance budgets configured under [tool.hypragent.perf]."
         )

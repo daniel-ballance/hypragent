@@ -480,8 +480,7 @@ def render_ts_readme_md(
         "## Verification\n\n"
         "```bash\n"
         "make check\n"
-        "# or run the Stage 1 gate directly:\n"
-        "hypragent gate\n"
+        "make gate-full  # all configured checks before delivery\n"
         "```\n"
     )
 
@@ -498,13 +497,11 @@ def render_ts_agents_md(
         "# AGENTS.md\n\n"
         "- Treat `package.json`, `tsconfig.json`, `vite.config.ts`, `Makefile`,\n"
         "  and `.vscode/` as the source of truth for config and checks.\n"
-        "- Follow Conventional Commits (`make check-commits`; hooks via\n"
-        "  `make hooks`).\n"
-        "- Verify changes before finishing:\n\n"
-        "```bash\n"
-        "make check\n"
-        "make check-commits\n"
-        "```\n"
+        "- Exercise the requested behavior with a focused example or regression test.\n"
+        "- Run `make check` during development and `make gate-full` before delivery.\n"
+        "  Report what the example demonstrated and any relevant coverage gaps.\n"
+        "- Use Conventional Commits. Run `make check-commits` once a base branch\n"
+        "  exists. Activate local hooks with `make hooks`.\n"
     )
 
 

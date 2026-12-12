@@ -62,6 +62,7 @@ __all__ = [
     "detect_web_framework",
     "discover_source_files",
     "has_typescript_stack",
+    "is_test_file",
     "load_config",
     "parse_pyproject_config",
     "resolve_project_root",
@@ -214,6 +215,11 @@ class ForbidImportRule(BaseModel):
     exclude: list[str] = Field(default_factory=list)
     forbid: list[str]
 
+    @field_validator("source")
+    @classmethod
+    def _validate_source(cls, value: str) -> str:
+        return validate_repo_relative_path(value, "from", allow_dot=True)
+
     @field_validator("exclude")
     @classmethod
     def _validate_exclude(cls, value: list[str]) -> list[str]:
@@ -312,6 +318,11 @@ class HypragentConfig(BaseModel):
     live: LiveConfig = Field(default_factory=LiveConfig)
     perf: PerfConfig = Field(default_factory=PerfConfig)
 
+    @field_validator("ratchet_file")
+    @classmethod
+    def _validate_ratchet(cls, value: str) -> str:
+        return validate_repo_relative_path(value, "ratchet_file")
+
     @field_validator("stacks")
     @classmethod
     def _validate_stacks(cls, value: list[Stack]) -> list[Stack]:
@@ -400,6 +411,26 @@ def _inspect_pyproject(pyproject_path: Path) -> tuple[bool, bool, str]:
     return has_hypr, has_project, raw_toml
 
 
+def _companion_owner(package: Path) -> Path:
+    """Respect explicit package ownership and stop at Git boundaries."""
+    if (package / ".git").exists() or "hypragent" in read_json_object(
+        package / "package.json"
+    ):
+        return package
+    for parent in package.parents:
+        manifest = parent / "pyproject.toml"
+        if manifest.is_file():
+            has_config, _, raw = _inspect_pyproject(manifest)
+            if has_config:
+                cfg = parse_pyproject_config(raw, str(manifest))
+                if has_typescript_stack(cfg.stacks) and parent / cfg.web_dir == package:
+                    return parent
+            break
+        if (parent / ".git").exists():
+            break
+    return package
+
+
 def resolve_project_root(start: Path) -> Path:
     """Walk upward from `start` to find `pyproject.toml`, `package.json`, or `.git`."""
     current = start.resolve()
@@ -407,10 +438,10 @@ def resolve_project_root(start: Path) -> Path:
         current = current.parent
     fallback = current
     for candidate in (current, *current.parents):
-        if (candidate / "pyproject.toml").is_file() or (
-            candidate / "package.json"
-        ).is_file():
+        if (candidate / "pyproject.toml").is_file():
             return candidate
+        if (candidate / "package.json").is_file():
+            return _companion_owner(candidate)
         if (candidate / ".git").exists():
             return candidate
     return fallback
@@ -439,10 +470,10 @@ def load_config(
                 return _load_package_json_config(package_json)
         return parse_pyproject_config(raw_toml, str(pyproject_path))
 
-    if package_json.is_file():
+    discovered = resolve_project_root(root)
+    if package_json.is_file() and discovered == root:
         return _load_package_json_config(package_json)
 
-    discovered = resolve_project_root(root)
     if discovered != root:
         return load_config(discovered, prefer_package_json=prefer_package_json)
 
@@ -472,6 +503,16 @@ def detect_python_source_dirs(
     return dirs
 
 
+def is_test_file(path: Path) -> bool:
+    """Identify tests by project-relative path across all scanners."""
+    return (
+        "tests" in path.parts[:-1]
+        or path.match("test_*.py")
+        or path.match("*_test.py")
+        or path.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"))
+    )
+
+
 def _iter_dir_code_files(
     root: Path, base: Path, suffixes: tuple[str, ...]
 ) -> list[Path]:
@@ -494,15 +535,10 @@ def _auto_detect_scan_targets(
     extra_files: list[Path] = []
     if "python" in config.stacks:
         py_dirs = detect_python_source_dirs(root, include_tests=include_tests)
-        if py_dirs:
-            scan_dirs.extend(root / rel for rel in py_dirs)
-        elif root.is_dir():
+        scan_dirs.extend(root / rel for rel in py_dirs)
+        if root.is_dir():
             extra_files.extend(
-                p
-                for p in sorted(root.iterdir())
-                if p.is_file()
-                and p.suffix == ".py"
-                and (include_tests or not p.name.startswith("test_"))
+                p for p in sorted(root.iterdir()) if p.is_file() and p.suffix == ".py"
             )
     if has_typescript_stack(config.stacks):
         ts_base = root if config.web_dir == "." else root / config.web_dir
@@ -561,4 +597,4 @@ def discover_source_files(
         if path not in seen:
             seen.add(path)
             files.append(path)
-    return files
+    return [p for p in files if include_tests or not is_test_file(p.relative_to(root))]

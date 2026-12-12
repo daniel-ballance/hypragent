@@ -118,6 +118,17 @@ def _plan_python_profile_sources(
             dry_run=options.dry_run,
         )
     ]
+    if "rust-pyo3" in options.stacks:
+        writes.append(
+            plan_seed_file(
+                root,
+                "tests/test_native.py",
+                "import importlib\n\n\n"
+                "def test_native_extension_loads() -> None:\n"
+                f'    importlib.import_module("{package_name}._core")\n',
+                dry_run=options.dry_run,
+            )
+        )
     if options.profile in {"cli", "api"}:
         entry_rel = (
             f"src/{package_name}/cli.py"

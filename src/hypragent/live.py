@@ -28,15 +28,13 @@ from hypragent.config import (
     LiveTier,
     resolve_project_root,
 )
-from hypragent.diagnostics import Diagnostic
-from hypragent.fs import atomic_write_text, format_json
+from hypragent.diagnostics import CheckReport, Diagnostic
+from hypragent.fs import atomic_write_text, clean_subprocess_env, format_json
 
 NO_TARGETS_SUMMARY = (
     "No live validation targets configured under [tool.hypragent.live]."
 )
-DEFAULT_TIER2_GAP = (
-    "Tier 2 automated smoke only; real device/compositor fidelity not verified."
-)
+DEFAULT_TIER2_GAP = "Only the configured smoke scenario was exercised."
 _POLL_INTERVAL_SECONDS = 0.05
 _MAX_ATTEMPT_SECONDS = 2.0
 _TERMINATE_GRACE_SECONDS = 5
@@ -58,17 +56,14 @@ class LiveTargetOutcome(BaseModel):
     detail: str = ""
 
 
-class LiveReport(BaseModel):
+class LiveReport(CheckReport):
     """Unified JSON report returned by `hypragent live`."""
 
     check: str = "live"
     stage: int = 3
-    ok: bool
     targets: list[LiveTargetOutcome] = Field(default_factory=list)
     artifacts: list[str] = Field(default_factory=list)
     uncovered_layers: list[str] = Field(default_factory=list)
-    diagnostics: list[Diagnostic] = Field(default_factory=list)
-    summary: str | None = None
 
 
 class _Failure(NamedTuple):
@@ -84,13 +79,6 @@ class _Probe:
     log: str
     failure: _Failure | None = None
     status_code: int | None = None
-
-
-def _spawn_env() -> dict[str, str]:
-    # Imported lazily so `hypragent.gate` can depend on this module without a cycle.
-    from hypragent.gate import clean_subprocess_env
-
-    return clean_subprocess_env()
 
 
 def _substitute(text: str, values: dict[str, str]) -> str:
@@ -124,7 +112,7 @@ def _probe_command(target: LiveSmokeTarget, argv: list[str], cwd: Path) -> _Prob
         proc = subprocess.run(
             argv,
             cwd=cwd,
-            env=_spawn_env(),
+            env=clean_subprocess_env(),
             timeout=target.timeout_seconds,
             capture_output=True,
             text=True,
@@ -271,7 +259,7 @@ def _probe_server(
         proc = subprocess.Popen(
             argv,
             cwd=cwd,
-            env=_spawn_env(),
+            env=clean_subprocess_env(),
             start_new_session=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -390,7 +378,7 @@ def run_live_validation(
     if target_filter is not None and not selected:
         raise ValueError(f"Unknown live target: {target_filter!r}")
     if not selected:
-        return LiveReport(ok=True, summary=NO_TARGETS_SUMMARY)
+        return LiveReport(ok=True, skipped=True, summary=NO_TARGETS_SUMMARY)
 
     artifacts_rel = config.live.artifacts_dir
     (root / artifacts_rel).mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from hypragent.cli import app
 from hypragent.config import HypragentConfig, Stack, VSCodeConfig, WebFramework
+from hypragent.fs import read_json_object
 from hypragent.vscode import (
     check_vscode,
     desired_extensions,
@@ -141,17 +142,19 @@ def test_vscode_sync_and_check_roundtrip_preserves_unrelated_settings(
     if os.name == "posix":
         assert ((vscode_dir / "extensions.json").stat().st_mode & 0o777) == 0o644
 
-    settings_data = json.loads(settings_raw)
+    assert "// Team comment" in settings_raw
+    assert "/* Legacy LS */" in settings_raw
+    settings_data = read_json_object(vscode_dir / "settings.json")
     assert settings_data["editor.fontSize"] == 15
     assert settings_data["python.defaultInterpreterPath"] == "${workspaceFolder}/.venv"
     assert settings_data["python.languageServer"] == "None"
     assert settings_data["rust-analyzer.check.command"] == "clippy"
     assert settings_data["oxc.typeAware"] is True
-    assert settings_data["[svelte]"]["editor.defaultFormatter"] == "oxc.oxc-vscode"
-    assert (
-        settings_data["[typescript]"]["editor.codeActionsOnSave"]["source.fixAll.oxc"]
-        == "explicit"
-    )
+    svelte = settings_data["[svelte]"]
+    typescript = settings_data["[typescript]"]
+    assert isinstance(svelte, dict) and isinstance(typescript, dict)
+    assert svelte["editor.defaultFormatter"] == "oxc.oxc-vscode"
+    assert typescript["editor.codeActionsOnSave"]["source.fixAll.oxc"] == "explicit"
 
     ext_data = json.loads((vscode_dir / "extensions.json").read_text(encoding="utf-8"))
     assert {

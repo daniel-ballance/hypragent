@@ -88,7 +88,7 @@ def deps_cmd(
         bool,
         typer.Option(
             "--strict",
-            help="Exit non-zero if outdated dependencies have active SHIMs.",
+            help="Fail on gaps in lock coverage or outdated shimmed dependencies.",
         ),
     ] = False,
     as_json: Annotated[
@@ -135,11 +135,22 @@ def deps_cmd(
 
 def _print_gate_step(outcome: StepOutcome, idx: int, total: int) -> None:
     counter = escape(f"[S{outcome.stage} {idx}/{total}]")
+    if outcome.skipped:
+        console.print(
+            f"[yellow]SKIP[/yellow] {counter} {escape(outcome.name)} "
+            f"{escape(outcome.summary)}"
+        )
+        return
     if outcome.ok:
+        summary = f" {escape(outcome.summary)}" if outcome.summary else ""
         console.print(
             f"[green]PASS[/green] {counter} {escape(outcome.name)} "
-            f"({outcome.duration_ms}ms)"
+            f"({outcome.duration_ms}ms){summary}"
         )
+        layers = outcome.evidence.get("uncovered_layers")
+        if isinstance(layers, list):
+            for layer in layers:
+                console.print(f"  Uncovered: {escape(str(layer))}")
         return
     err_console.print(
         f"[red]FAIL[/red] {counter} {escape(outcome.name)} ({escape(outcome.command)})"
@@ -193,8 +204,8 @@ def gate_cmd(
         bool, typer.Option("--json", help="Emit machine-readable JSON output.")
     ] = False,
 ) -> None:
-    """Run the unified Stage 0-4 verification gate for the configured stacks."""
-    from hypragent.config import load_config
+    """Run Stage 1 checks by default. Use --full for all stages (0-4)."""
+    from hypragent.config import load_config, resolve_project_root
     from hypragent.gate import run_pipeline_gate
 
     start_stage = 0 if full else from_stage
@@ -207,7 +218,10 @@ def gate_cmd(
 
     root = require_existing_dir(path, as_json=as_json)
     try:
+        root = resolve_project_root(root)
         config = load_config(root)
+        if not as_json:
+            console.print(f"Project {escape(str(root))}")
         result = run_pipeline_gate(
             root,
             config,
@@ -227,22 +241,22 @@ def gate_cmd(
         return
 
     elapsed_s = result.duration_ms / 1000
-    passed = sum(1 for s in result.steps if s.ok)
+    passed = sum(s.status == "pass" for s in result.steps)
+    skipped = sum(s.skipped for s in result.steps)
+    failed = len(result.steps) - passed - skipped
+    counts = f"{passed} passed, {failed} failed, {skipped} skipped"
     if result.ok:
-        console.print(
-            f"[green]OK[/green] {passed}/{len(result.steps)} steps passed "
-            f"in {elapsed_s:.2f}s."
-        )
+        console.print(f"[green]OK[/green] {counts} in {elapsed_s:.2f}s.")
         return
     err_console.print(
         f"[red]FAILED[/red] at `{escape(result.failed_step or 'unknown')}` "
-        f"({passed}/{len(result.steps)} ran & passed in {elapsed_s:.2f}s)."
+        f"({counts} in {elapsed_s:.2f}s)."
     )
     raise typer.Exit(code=1)
 
 
 def schema_cmd() -> None:
-    """Print the JSON Schema for `[tool.hypragent]` / `package.json["hypragent"]`."""
+    """Print the JSON Schema for tool.hypragent or package.json hypragent."""
     import json
 
     from hypragent.config import HypragentConfig

@@ -23,7 +23,7 @@ jobs:
           enable-cache: true
 
       - name: Sync environment
-        run: uv sync
+        run: uv sync --locked
 
       - name: Run full Stage 0-4 verification gate
         run: uv run hypragent gate --full
@@ -34,6 +34,10 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           BASE_REF: origin/${{ github.base_ref }}
         run: |
+          git diff --check "$BASE_REF"...HEAD
+          if ! git diff --quiet "$BASE_REF"...HEAD -- pyproject.toml .hypragent/ratchet.json; then
+            echo "::notice::Review changes to project policy and baselines."
+          fi
           uv run hypragent commits check --range --base "$BASE_REF"
           uv run hypragent commits check --message "$PR_TITLE"
 

@@ -1,36 +1,77 @@
 # hypragent
 
-A deterministic CLI toolkit for high-signal **agentic software development**.
+Hypragent gives people and coding agents a shared way to check a change. It
+supports Python, Rust extensions via PyO3 and Maturin, and TypeScript with
+optional React or Svelte.
 
-## Quickstart
+## Start a project
 
-Install `hypragent` as a standalone CLI tool with `uv`:
+Install the CLI with uv. Pick one starter and run checks from its project root.
 
 ```bash
 uv tool install git+https://github.com/daniel-ballance/hypragent.git
-# Or from a local checkout:
-uv tool install .
-```
-
-Bootstrap a new repo, preview brownfield adoption, or run the verification gate:
-
-```bash
 hypragent init my-lib
-hypragent init my-cli --profile cli
+hypragent init my-cli --profile cli --ci
+hypragent init my-native --with rust-pyo3
 hypragent init my-ts-lib --stack typescript
 hypragent init my-app --profile api --with typescript --web-framework svelte
-hypragent init . --dry-run
-
-hypragent hygiene --baseline
-hypragent gate
-hypragent gate --full
 ```
 
-Run `hypragent --help` for the full command surface and configure project settings
-in `pyproject.toml` (`[tool.hypragent]`) or `package.json["hypragent"]`.
+To work on hypragent itself, use `uv run hypragent` in this checkout.
+Refresh a standalone local installation with
+`uv tool install --reinstall-package hypragent .`.
 
-## Scope
+## Adopt it in an existing project
 
-Supports **Python**, **Rust via PyO3 + Maturin**, and **TypeScript** (with optional
-**React** or **Svelte**), plus workspace-level `.vscode/` parity and managed
-Conventional Commits hooks.
+1. Run `hypragent init . --dry-run` and review the proposed changes.
+2. Run `hypragent init . --no-verify` to apply setup in a separate step.
+   Review the diff and managed Git hooks. A failed verification leaves setup
+   changes in place. Fix the reported issue and resume with `hypragent gate --sync`.
+3. If existing size or complexity violations need time to fix, run
+   `hypragent hygiene --baseline` once. Review and commit the resulting
+   `.hypragent/ratchet.json`. Run `hypragent hygiene --update-ratchet` after
+   cleanup to tighten limits. Review old method entries when upgrading, since
+   method keys now include the class, as in `src/app.py:Order.save`.
+
+Configure checks in `pyproject.toml` under `[tool.hypragent]` or in the
+`hypragent` object in `package.json`. Use `hypragent schema` for accepted keys.
+
+## Check a change
+
+Start with an example of the behavior the user needs. For a bug, reproduce it
+before the fix. Run that example again after the change.
+
+- During edits, run the relevant test and a focused check such as
+  `hypragent hygiene`. Use `hypragent gate` for Stage 1 integration.
+- Before handoff, run `hypragent gate --full`. Add `--no-fail-fast` to collect
+  all failures or `--json` for step status, diagnostics, timings and evidence.
+  A skipped step explains why it did no work. A run with no checks fails.
+- Report the example that passed and any untested part of the request.
+  Use `hypragent live --json` to inspect smoke targets, uncovered layers and logs.
+
+| Stage | What the gate checks |
+| --- | --- |
+| 0 | Offline lock coverage for declared dependencies and tagged shims. Run `hypragent deps` separately for registry freshness. |
+| 1 | Repository rules, formatting, types, tests and builds for the selected stacks. PyO3 includes `cargo test`. Python test call times come from the same pytest run when a limit is set. |
+| 2 | Spec drift and configured checker commands. A spec without a command supplies drift information only. |
+| 3 | Configured live scenarios such as invoking the installed CLI. |
+| 4 | Configured import, bundle and benchmark budgets. |
+
+### Review exceptions
+
+- Function size and nesting limits apply to Python. Test source reads and
+  sleep calls belong to `hypragent tests`. Document exceptions on the same
+  or preceding line with `ALLOW_SOURCE_READ: reason` or `ALLOW_SLEEP: reason`.
+- Isolate workarounds in `_shims/` with a `SHIM(package): reason` comment
+  and a `Remove when:` condition. The scanner relies on these tags.
+- `hypragent verify --mark-synced` runs configured checkers before stamping
+  clean, committed source. For a mutation check, `verify --check-bite` requires
+  the checker to pass on a clean copy and exit 1 on the mutation.
+
+### CI
+
+New workflows created with `init --ci` run the full gate and check the PR diff.
+They pin hypragent to its installed Git revision or local checkout HEAD,
+with a published fallback for builds without Git metadata. Check that the
+pin is published and includes your changes. Existing workflows need a manual
+update. Review changes to caps, skipped checks and baselines in the PR.

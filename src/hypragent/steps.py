@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import shlex
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hypragent.config import HypragentConfig, has_typescript_stack
+from hypragent.hooks import is_inside_git_worktree
 
 
 @dataclass(slots=True, frozen=True)
@@ -16,35 +18,31 @@ class GateStep:
     argv: tuple[str, ...]
     cwd_rel: str = "."
     stage: int = 1
+    skip_reason: str | None = None
+    setup: bool = False
 
     def shell_command(self) -> str:
         """Render the command for Makefiles, CI workflows, and README snippets."""
-        return " ".join(self.argv)
+        return shlex.join(self.argv)
 
 
 def _ts_steps(
     *,
     web_dir: str,
     standalone: bool,
-    include_install: bool,
 ) -> list[GateStep]:
     prefix = "" if web_dir == "." else f"{web_dir}: "
     pnpm_base: tuple[str, ...] = (
         ("pnpm",) if web_dir == "." else ("pnpm", "--dir", web_dir)
     )
-    steps: list[GateStep] = []
-    if include_install:
-        steps.append(GateStep(f"{prefix}pnpm install", (*pnpm_base, "install")))
-    steps.extend(
-        [
-            GateStep(f"{prefix}pnpm fmt:check", (*pnpm_base, "run", "fmt:check")),
-            GateStep(f"{prefix}pnpm lint", (*pnpm_base, "run", "lint")),
-            GateStep(f"{prefix}pnpm check", (*pnpm_base, "run", "check")),
-            GateStep(f"{prefix}pnpm deadcode", (*pnpm_base, "run", "deadcode")),
-            GateStep(f"{prefix}pnpm test", (*pnpm_base, "test")),
-            GateStep(f"{prefix}pnpm build", (*pnpm_base, "run", "build")),
-        ]
-    )
+    steps = [
+        GateStep(f"{prefix}pnpm fmt:check", (*pnpm_base, "run", "fmt:check")),
+        GateStep(f"{prefix}pnpm lint", (*pnpm_base, "run", "lint")),
+        GateStep(f"{prefix}pnpm check", (*pnpm_base, "run", "check")),
+        GateStep(f"{prefix}pnpm deadcode", (*pnpm_base, "run", "deadcode")),
+        GateStep(f"{prefix}pnpm test", (*pnpm_base, "test")),
+        GateStep(f"{prefix}pnpm build", (*pnpm_base, "run", "build")),
+    ]
     if standalone:
         steps.append(
             GateStep(f"{prefix}pnpm md:check", (*pnpm_base, "run", "md:check"))
@@ -58,11 +56,31 @@ def _deptry_target(project_root: Path | None) -> str:
     return "."
 
 
+def _sync_steps(config: HypragentConfig, stage: int) -> list[GateStep]:
+    steps = []
+    if "python" in config.stacks:
+        steps.append(GateStep("uv sync", ("uv", "sync"), stage=stage, setup=True))
+    if has_typescript_stack(config.stacks):
+        web = config.web_dir if "python" in config.stacks else "."
+        prefix = "" if web == "." else f"{web}: "
+        args = () if web == "." else ("--dir", web)
+        steps.append(
+            GateStep(
+                f"{prefix}pnpm install",
+                ("pnpm", *args, "install"),
+                stage=stage,
+                setup=True,
+            )
+        )
+    return steps
+
+
 def stage1_steps(
     config: HypragentConfig,
     *,
     include_sync: bool = False,
     include_hypragent_checks: bool = True,
+    include_skipped: bool = False,
     project_root: Path | None = None,
 ) -> list[GateStep]:
     """Compute ordered Stage 1 verification commands for the active stacks."""
@@ -71,9 +89,22 @@ def stage1_steps(
     has_ts = has_typescript_stack(config.stacks)
     has_rust = "rust-pyo3" in config.stacks
 
+    if include_sync:
+        steps.extend(_sync_steps(config, 1))
+    if include_hypragent_checks:
+        if config.vscode.sync:
+            steps.append(GateStep("vscode check", ("hypragent", "vscode", "check")))
+        steps.append(GateStep("hooks check", ("hypragent", "hooks", "check")))
+        steps.append(GateStep("hygiene", ("hypragent", "hygiene")))
+        steps.append(GateStep("shims", ("hypragent", "shims")))
+        steps.append(GateStep("tests", ("hypragent", "tests")))
+
     if has_py:
-        if include_sync:
-            steps.append(GateStep("uv sync", ("uv", "sync")))
+        duration_args = (
+            ("--durations=0", "--durations-min=0", "--color=no")
+            if config.tests.max_test_duration_ms is not None
+            else ()
+        )
         steps.extend(
             [
                 GateStep(
@@ -88,22 +119,21 @@ def stage1_steps(
                 ),
                 GateStep("vulture", ("uv", "run", "vulture")),
                 GateStep("rumdl check", ("uv", "run", "rumdl", "check", ".")),
-                GateStep("pytest", ("uv", "run", "pytest")),
+                GateStep("pytest", ("uv", "run", "pytest", *duration_args)),
             ]
         )
 
     if has_rust:
-        cargo_present = project_root is None or (project_root / "Cargo.toml").is_file()
-        if cargo_present:
-            steps.extend(
-                [
-                    GateStep("cargo fmt --check", ("cargo", "fmt", "--check")),
-                    GateStep(
-                        "cargo clippy",
-                        ("cargo", "clippy", "--all-targets", "--", "-D", "warnings"),
-                    ),
-                ]
-            )
+        steps.extend(
+            [
+                GateStep("cargo fmt --check", ("cargo", "fmt", "--check")),
+                GateStep(
+                    "cargo clippy",
+                    ("cargo", "clippy", "--all-targets", "--", "-D", "warnings"),
+                ),
+                GateStep("cargo test", ("cargo", "test")),
+            ]
+        )
 
     if has_ts:
         web_dir = config.web_dir if has_py else "."
@@ -111,24 +141,29 @@ def stage1_steps(
             _ts_steps(
                 web_dir=web_dir,
                 standalone=not has_py,
-                include_install=include_sync,
             )
         )
 
-    if include_hypragent_checks:
-        if config.vscode.sync:
-            steps.append(GateStep("vscode check", ("hypragent", "vscode", "check")))
-        steps.append(GateStep("hooks check", ("hypragent", "hooks", "check")))
-        steps.append(GateStep("hygiene", ("hypragent", "hygiene")))
-        steps.append(GateStep("shims", ("hypragent", "shims")))
-        steps.append(GateStep("tests", ("hypragent", "tests")))
+    reason = None
+    if project_root and not is_inside_git_worktree(project_root):
+        reason = "Outside a Git worktree."
+    steps.extend(
+        GateStep(cmd, tuple(cmd.split()), skip_reason=reason)
+        for cmd in ("git diff --check", "git diff --cached --check")
+    )
+    if include_skipped:
+        return steps
+    return [s for s in _apply_skips(steps, config) if s.skip_reason is None]
 
-    steps.append(GateStep("git diff --check", ("git", "diff", "--check")))
 
-    if config.gate.skip:
-        skipped = {name.strip().lower() for name in config.gate.skip}
-        steps = [step for step in steps if step.name.lower() not in skipped]
-    return steps
+def _apply_skips(steps: list[GateStep], config: HypragentConfig) -> list[GateStep]:
+    skipped = {name.strip().lower() for name in config.gate.skip}
+    return [
+        replace(step, skip_reason="Disabled by gate.skip.")
+        if step.name.lower() in skipped
+        else step
+        for step in steps
+    ]
 
 
 def pipeline_steps(
@@ -145,33 +180,16 @@ def pipeline_steps(
             f"Invalid stage range {from_stage}..{through_stage}; "
             "expected 0 <= from_stage <= through_stage <= 4."
         )
-    skipped = {name.strip().lower() for name in config.gate.skip}
-    steps: list[GateStep] = []
-    if from_stage <= 0 <= through_stage:
-        step0 = GateStep(
-            "deps", ("hypragent", "deps", "--offline", "--strict"), stage=0
+    steps = _sync_steps(config, from_stage) if include_sync and from_stage <= 1 else []
+    if from_stage == 0:
+        steps.append(
+            GateStep("deps", ("hypragent", "deps", "--offline", "--strict"), stage=0)
         )
-        if step0.name not in skipped:
-            steps.append(step0)
     if from_stage <= 1 <= through_stage:
         steps.extend(
-            stage1_steps(
-                config,
-                include_sync=include_sync,
-                include_hypragent_checks=True,
-                project_root=project_root,
-            )
+            stage1_steps(config, include_skipped=True, project_root=project_root)
         )
-    if from_stage <= 2 <= through_stage:
-        step2 = GateStep("verify", ("hypragent", "verify"), stage=2)
-        if step2.name not in skipped:
-            steps.append(step2)
-    if from_stage <= 3 <= through_stage:
-        step3 = GateStep("live", ("hypragent", "live"), stage=3)
-        if step3.name not in skipped:
-            steps.append(step3)
-    if from_stage <= 4 <= through_stage:
-        step4 = GateStep("perf", ("hypragent", "perf"), stage=4)
-        if step4.name not in skipped:
-            steps.append(step4)
-    return steps
+    for stage, name in enumerate(("verify", "live", "perf"), start=2):
+        if from_stage <= stage <= through_stage:
+            steps.append(GateStep(name, ("hypragent", name), stage=stage))
+    return _apply_skips(steps, config)

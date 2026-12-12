@@ -79,8 +79,7 @@ def render_readme_md(
         "## Verification\n\n"
         "```bash\n"
         "make check\n"
-        "# or run the Stage 1 gate directly:\n"
-        "hypragent gate\n"
+        "make gate-full  # all configured checks before delivery\n"
         "```\n"
     )
 
@@ -99,13 +98,11 @@ def render_agents_md(
         "# AGENTS.md\n\n"
         f"- Treat `pyproject.toml`{web_note}, `Makefile`, and `.vscode/` as the\n"
         "  source of truth for config, boundaries, and editor parity.\n"
-        "- Follow Conventional Commits (`make check-commits`; hooks via\n"
-        "  `make hooks`).\n"
-        "- Verify changes before finishing:\n\n"
-        "```bash\n"
-        "make check\n"
-        "make check-commits\n"
-        "```\n"
+        "- Exercise the requested behavior with a focused example or regression test.\n"
+        "- Run `make check` during development and `make gate-full` before delivery.\n"
+        "  Report what the example demonstrated and any relevant coverage gaps.\n"
+        "- Use Conventional Commits. Run `make check-commits` once a base branch\n"
+        "  exists. Activate local hooks with `make hooks`.\n"
     )
 
 
@@ -269,6 +266,12 @@ def render_smoke_test(
 ) -> str:
     """Render behavioral + Hypothesis property smoke tests for the chosen profile."""
     future = _future_header(future_annotations)
+    debug_var = f"{package_name.upper()}_DEBUG"
+    settings_test = (
+        "def test_debug_setting(monkeypatch: pytest.MonkeyPatch) -> None:\n"
+        + _ruff_call_line("    ", "", "monkeypatch.setenv", f'"{debug_var}", "1"')
+        + "    assert load_settings().debug is True\n\n\n"
+    )
     if profile == "cli":
         expected_line = f'    expected = f"{project_name} {{__version__}}"\n'
         if len(expected_line.rstrip("\n")) > 88:
@@ -278,6 +281,7 @@ def render_smoke_test(
             )
         return (
             f"{future}"
+            "import pytest\n"
             "from hypothesis import given\n"
             "from hypothesis import strategies as st\n"
             "from typer.testing import CliRunner\n\n"
@@ -290,7 +294,7 @@ def render_smoke_test(
             "    assert result.exit_code == 0\n"
             f"{expected_line}"
             "    assert expected in result.stdout\n"
-            "    assert load_settings().debug is False\n\n\n"
+            f"\n\n{settings_test}"
             "@given(\n"
             '    cmd=st.from_regex(r"[a-z]{3,12}", fullmatch=True).filter(\n'
             '        lambda s: s != "version",\n'
@@ -303,6 +307,7 @@ def render_smoke_test(
     if profile == "api":
         return (
             f"{future}"
+            "import pytest\n"
             "from fastapi.testclient import TestClient\n"
             "from hypothesis import given\n"
             "from hypothesis import strategies as st\n\n"
@@ -314,14 +319,10 @@ def render_smoke_test(
             "    assert response.status_code == 200\n"
             "    payload = HealthResponse.model_validate(response.json())\n"
             '    assert payload.status == "ok"\n'
-            "    assert load_settings().debug is False\n\n\n"
-            "@given(\n"
-            '    slug=st.from_regex(r"[a-z0-9-]{1,20}", fullmatch=True).filter(\n'
-            '        lambda s: s != "health",\n'
-            "    )\n"
-            ")\n"
+            f"\n\n{settings_test}"
+            '@given(slug=st.from_regex(r"[a-z0-9-]{1,20}", fullmatch=True))\n'
             "def test_unknown_routes_return_404(slug: str) -> None:\n"
-            '    response = client.get(f"/{slug}")\n'
+            '    response = client.get(f"/__missing__/{slug}")\n'
             "    assert response.status_code == 404\n"
         )
     meta_call = _ruff_call_line(

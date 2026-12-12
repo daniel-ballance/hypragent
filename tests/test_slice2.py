@@ -24,6 +24,7 @@ from hypragent.deps import audit_dependencies
 from hypragent.gate import run_stage1_gate
 from hypragent.hygiene import check_hygiene
 from hypragent.shims import check_shims
+from hypragent.tests_audit import check_tests
 
 runner = CliRunner()
 
@@ -169,7 +170,10 @@ def test_hygiene_catches_typescript_source_scraping_and_cross_test_imports(
     report = check_hygiene(tmp_path, cfg)
     assert not report.ok
     rules = {d.rule for d in report.diagnostics}
-    assert "hygiene:source-scraping" in rules
+    assert "hygiene:source-scraping" not in rules
+    assert [d.rule for d in check_tests(tmp_path, cfg).diagnostics] == [
+        "tests:source-scraping"
+    ]
     assert "hygiene:cross-test-import" in rules
 
 
@@ -477,9 +481,11 @@ def test_multistage_pipeline_gate_orders_stages_0_through_4_and_cli_lists_comman
     assert [s.name for s in steps[-3:]] == ["verify", "live", "perf"]
     assert any(s.stage == 1 and s.name == "tests" for s in steps)
 
-    # Stages 2..4 on a minimal project with no targets configured pass cleanly.
+    # An empty pipeline must not claim any successful checks.
     res = run_pipeline_gate(tmp_path, cfg, from_stage=2, through_stage=4)
-    assert res.ok
+    assert not res.ok
+    assert res.failed_step == "no checks ran"
+    assert all(step.status == "skip" and step.summary for step in res.steps)
     assert (res.from_stage, res.through_stage) == (2, 4)
     assert [s.name for s in res.steps] == ["verify", "live", "perf"]
 

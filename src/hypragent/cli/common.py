@@ -45,6 +45,8 @@ def emit_check_report(report: CheckReport, *, as_json: bool) -> None:
     """Render a `CheckReport` in human or JSON format and exit non-zero on fail."""
     if as_json:
         typer.echo(report.model_dump_json(indent=2))
+    elif report.skipped:
+        console.print(f"[yellow]SKIP[/yellow] {escape(report.summary or report.check)}")
     elif report.ok:
         summary = (
             f" ({report.summary})"
@@ -55,6 +57,8 @@ def emit_check_report(report: CheckReport, *, as_json: bool) -> None:
             f"[green]OK[/green] {escape(report.check)} check passed{escape(summary)}."
         )
     else:
+        if report.summary is not None:
+            err_console.print(escape(report.summary))
         for diag in report.diagnostics:
             loc = ""
             if diag.path is not None:

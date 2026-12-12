@@ -41,7 +41,7 @@ def verify_cmd(
         bool,
         typer.Option(
             "--mark-synced",
-            help="Stamp `Synced-To: <HEAD>` onto spec headers after verifying.",
+            help="Stamp `Synced-To: <HEAD>` after running configured checkers.",
         ),
     ] = False,
     as_json: Annotated[
@@ -55,6 +55,8 @@ def verify_cmd(
     root = require_existing_dir(path, as_json=as_json)
     try:
         config = load_config(root)
+        if mark_synced and (check_bite or drift_only):
+            raise ValueError("Run --mark-synced separately from drift or bite checks.")
         if mark_synced:
             updated = mark_verify_synced(root, config, target_filter=target)
             if as_json:

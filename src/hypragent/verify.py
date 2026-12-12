@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import ast
-import os
 import re
-import shutil
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from hypragent.checker import run_checker_command, run_mutation_bite_check
 from hypragent.config import (
     IGNORED_SCAN_DIRS,
     HypragentConfig,
@@ -21,19 +18,15 @@ from hypragent.config import (
     validate_repo_relative_path,
 )
 from hypragent.diagnostics import CheckReport, Diagnostic
-from hypragent.fs import atomic_write_text, clean_subprocess_env
+from hypragent.fs import atomic_write_text
 
 _SPEC_SUFFIXES = (".tla", ".qnt", ".bend", ".lean")
 _HEADER_SCAN_LINES = 60
-_MAX_OUTPUT_CHARS = 4000
 _COVERS_RE = re.compile(r"Covers:\s*(.+)", re.IGNORECASE)
 _SYNCED_RE = re.compile(
     r"(?:Synced-To:\s*([0-9a-fA-F]{7,40})\b"
     r"|Synced\s+to\s+commit\s*:?\s*([0-9a-fA-F]{7,40})\b)",
     re.IGNORECASE,
-)
-_TS_FUNC_RE = re.compile(
-    r"^(\s*(?:export\s+)?(?:async\s+)?function\s+\w+[^{]*\{)", re.MULTILINE
 )
 
 
@@ -49,6 +42,7 @@ class VerifyTargetOutcome(BaseModel):
     checker_ok: bool | None = None
     bite_checked: bool = False
     bite_caught: bool | None = None
+    bite_detail: str = ""
     duration_ms: int = 0
     output: str = ""
 
@@ -137,13 +131,17 @@ def _git_drifted_files(
     committed = _git_run(
         root, ["diff", "--name-only", f"{synced_to}..HEAD", "--", *covers]
     )
-    if committed.returncode == 0:
+    if committed.returncode:
+        raise ValueError(f"Cannot inspect committed drift: {committed.stderr}")
+    if committed.stdout:
         drifted.update(
             line.strip() for line in committed.stdout.splitlines() if line.strip()
         )
     if include_uncommitted:
         dirty = _git_run(root, ["status", "--porcelain", "--", *covers])
-        if dirty.returncode == 0:
+        if dirty.returncode:
+            raise ValueError(f"Cannot inspect uncommitted drift: {dirty.stderr}")
+        if dirty.stdout:
             for line in dirty.stdout.splitlines():
                 if len(line) >= 4:
                     raw_path = line[3:].strip()
@@ -175,136 +173,6 @@ def discover_verify_targets(
                     seen_specs.add(rel_spec)
                     targets.append(VerifyTarget(name=rel_spec, spec=rel_spec))
     return targets
-
-
-def _truncate_output(raw: str) -> str:
-    stripped = raw.strip()
-    if len(stripped) <= _MAX_OUTPUT_CHARS:
-        return stripped
-    return stripped[:_MAX_OUTPUT_CHARS] + "\n... (output truncated)"
-
-
-def _run_checker_command(
-    cwd: Path,
-    command: list[str],
-    *,
-    timeout_seconds: int,
-    extra_env: dict[str, str] | None = None,
-) -> tuple[bool, str]:
-    env = clean_subprocess_env()
-    if extra_env is not None:
-        env.update(extra_env)
-    try:
-        proc = subprocess.run(
-            command,
-            cwd=cwd,
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=timeout_seconds,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return False, f"Checker timed out after {timeout_seconds}s."
-    except OSError as exc:
-        return False, f"Failed to execute checker `{command[0]}`: {exc}"
-    parts = [chunk.strip() for chunk in (proc.stdout, proc.stderr) if chunk.strip()]
-    return proc.returncode == 0, _truncate_output("\n".join(parts))
-
-
-def _mutate_python_source(text: str) -> str | None:
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return None
-    lines = text.splitlines(keepends=True)
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
-            first_stmt = node.body[0]
-            insert_idx = first_stmt.lineno - 1
-            if (
-                isinstance(first_stmt, ast.Expr)
-                and isinstance(first_stmt.value, ast.Constant)
-                and isinstance(first_stmt.value.value, str)
-                and len(node.body) > 1
-            ):
-                insert_idx = node.body[1].lineno - 1
-            target_line = lines[insert_idx]
-            indent = target_line[: len(target_line) - len(target_line.lstrip(" \t"))]
-            lines.insert(
-                insert_idx,
-                f'{indent}raise RuntimeError("hypragent-bite-mutation")\n',
-            )
-            return "".join(lines)
-    return None
-
-
-def _mutate_ts_source(text: str) -> str | None:
-    match = _TS_FUNC_RE.search(text)
-    if not match:
-        return None
-    pos = match.end()
-    return text[:pos] + '\n  throw new Error("hypragent-bite-mutation");\n' + text[pos:]
-
-
-def _find_mutable_covered_file(root: Path, covers: list[str]) -> tuple[str, str] | None:
-    for rel in covers:
-        candidate = root / rel
-        if not candidate.is_file():
-            continue
-        if candidate.suffix == ".py":
-            mutated = _mutate_python_source(candidate.read_text(encoding="utf-8"))
-            if mutated is not None:
-                return rel, mutated
-        elif candidate.suffix in {".ts", ".tsx"}:
-            mutated = _mutate_ts_source(candidate.read_text(encoding="utf-8"))
-            if mutated is not None:
-                return rel, mutated
-    return None
-
-
-def _run_mutation_bite_check(
-    root: Path,
-    target: VerifyTarget,
-    covers: list[str],
-) -> tuple[bool, bool | None, str]:
-    """Verify checker fails when a covered file is mutated in an isolated copy."""
-    candidate = _find_mutable_covered_file(root, covers)
-    if candidate is None:
-        return False, None, ""
-    rel_file, mutated_text = candidate
-
-    with tempfile.TemporaryDirectory(prefix="hypragent-bite-") as tmp:
-        copy_root = Path(tmp) / "repo"
-        skip_copy = {".git", ".venv", "venv", "node_modules", "__pycache__"}
-
-        def _ignore(_src: str, names: list[str]) -> set[str]:
-            return {n for n in names if n in skip_copy}
-
-        shutil.copytree(root, copy_root, ignore=_ignore, symlinks=True)
-        for shared_env in (".venv", "node_modules"):
-            orig_env = root / shared_env
-            if orig_env.exists():
-                os.symlink(orig_env, copy_root / shared_env)
-
-        (copy_root / rel_file).write_text(mutated_text, encoding="utf-8")
-        py_paths = [str(copy_root / "src")] if (copy_root / "src").is_dir() else []
-        py_paths.append(str(copy_root))
-        existing_py_path = os.environ.get("PYTHONPATH")
-        if existing_py_path is not None and existing_py_path != "":
-            py_paths.append(existing_py_path)
-        bite_env = {
-            "UV_NO_SYNC": "1",
-            "UV_OFFLINE": "1",
-            "PYTHONPATH": os.pathsep.join(py_paths),
-        }
-        passed_when_mutated, detail = _run_checker_command(
-            copy_root,
-            target.command,
-            timeout_seconds=target.timeout_seconds,
-            extra_env=bite_env,
-        )
-        return True, not passed_when_mutated, detail
 
 
 def _check_target_drift(
@@ -361,6 +229,13 @@ def _check_target_drift(
         return []
 
     if _git_head_sha(root) is None:
+        diagnostics.append(
+            Diagnostic(
+                rule="verify:no-head",
+                path=target.spec,
+                message="Drift checks require a Git repository with commits.",
+            )
+        )
         return []
     if not _git_commit_exists(root, synced_to):
         diagnostics.append(
@@ -427,9 +302,10 @@ def _evaluate_target(
     output = ""
     if not drift_only and target.command:
         checker_ran = True
-        checker_ok, output = _run_checker_command(
+        status, output = run_checker_command(
             root, target.command, timeout_seconds=target.timeout_seconds
         )
+        checker_ok = status == 0
         if not checker_ok:
             detail = output or "non-zero exit"
             diagnostics.append(
@@ -442,17 +318,26 @@ def _evaluate_target(
 
     bite_checked = False
     bite_caught: bool | None = None
-    if check_bite and checker_ok is True and target.command and covers:
-        bite_checked, bite_caught, _ = _run_mutation_bite_check(root, target, covers)
-        if bite_checked and bite_caught is False:
+    bite_detail = ""
+    if check_bite and checker_ok is not False:
+        bite_detail = "A checker command and covered source are required."
+        if checker_ok and covers:
+            bite_checked, bite_caught, bite_detail = run_mutation_bite_check(
+                root, target, covers
+            )
+        if bite_caught is not True:
+            detail = (
+                "Checker still passed after mutation."
+                if bite_caught is False
+                else bite_detail
+            )
             diagnostics.append(
                 Diagnostic(
-                    rule="verify:no-bite",
+                    rule="verify:no-bite"
+                    if bite_caught is False
+                    else "verify:inconclusive",
                     path=target.spec,
-                    message=(
-                        f"Checker for `{target.name}` still passed after mutating "
-                        "a covered source file (check does not bite)."
-                    ),
+                    message=f"Mutation check for {target.name}: {detail}",
                 )
             )
 
@@ -467,6 +352,7 @@ def _evaluate_target(
         checker_ok=checker_ok,
         bite_checked=bite_checked,
         bite_caught=bite_caught,
+        bite_detail=bite_detail,
         duration_ms=elapsed_ms,
         output=output,
     )
@@ -499,9 +385,14 @@ def check_verify(
     """Run Stage 2 sync-drift checks, configured checkers, and optional bite tests."""
     root = resolve_project_root(project_root)
     targets = _select_targets(root, config, target_filter)
+    if drift_only and check_bite:
+        raise ValueError("--check-bite requires running checkers. Remove --drift-only.")
+    if not targets and check_bite:
+        raise ValueError("No targets available for --check-bite.")
     if not targets:
         return VerifyReport(
             ok=True,
+            skipped=True,
             targets=[],
             diagnostics=[],
             summary="No formal verification targets configured or discovered.",
@@ -523,12 +414,15 @@ def check_verify(
         ok=not diagnostics,
         targets=outcomes,
         diagnostics=diagnostics,
-        summary=f"Verified {len(outcomes)} formal target(s).",
+        summary=(
+            f"{len(outcomes)} spec(s), "
+            f"{sum(o.checker_ran for o in outcomes)} checker(s) run, "
+            f"{sum(o.bite_checked for o in outcomes)} mutation(s) tested."
+        ),
     )
 
 
-def _stamp_sync_header(spec_path: Path, head_sha: str) -> str:
-    text = spec_path.read_text(encoding="utf-8")
+def _stamp_sync_header(spec_path: Path, head_sha: str, text: str) -> str:
     lines = text.splitlines(keepends=True)
     for idx, line in enumerate(lines[:_HEADER_SCAN_LINES]):
         match = _SYNCED_RE.search(line)
@@ -542,6 +436,8 @@ def _stamp_sync_header(spec_path: Path, head_sha: str) -> str:
     header_line = f"{prefix}Synced-To: {head_sha}\n"
     for idx, line in enumerate(lines[:_HEADER_SCAN_LINES]):
         if _COVERS_RE.search(line):
+            if not line.endswith("\n"):
+                lines[idx] += "\n"
             lines.insert(idx + 1, header_line)
             return "".join(lines)
     lines.insert(0, header_line)
@@ -565,21 +461,47 @@ def mark_verify_synced(
     if not targets:
         raise ValueError("No formal verification targets configured or discovered.")
 
-    updated: list[str] = []
+    planned: dict[str, str] = {}
+    covered: set[str] = set()
     for target in targets:
         spec_path = root / target.spec
         if not spec_path.is_file():
-            raise ValueError(f"Verification spec `{target.spec}` does not exist.")
-        header_covers, _ = parse_spec_headers(spec_path.read_text(encoding="utf-8"))
-        covers = list(dict.fromkeys([*target.covers, *header_covers]))
-        if covers:
-            dirty = _git_run(root, ["status", "--porcelain", "--", *covers])
-            if dirty.returncode == 0 and dirty.stdout.strip():
+            raise ValueError(f"Verification spec {target.spec} does not exist.")
+        planned[target.spec] = spec_path.read_text(encoding="utf-8")
+        header_covers, _ = parse_spec_headers(planned[target.spec])
+        covers = set(target.covers).union(header_covers)
+        if not covers or any(not (root / c).exists() for c in covers):
+            raise ValueError(f"Missing covered paths for {target.spec}.")
+        covered.update(covers)
+
+    _require_clean_covers(root, covered)
+    for target in targets:
+        if target.command:
+            status, output = run_checker_command(
+                root, target.command, timeout_seconds=target.timeout_seconds
+            )
+            if status != 0:
                 raise ValueError(
-                    f"Refusing to stamp `{target.spec}` while covered files have "
-                    "uncommitted edits; commit changes first."
+                    f"Checker for {target.name} failed: {output or status}"
                 )
-        stamped = _stamp_sync_header(spec_path, head_sha)
-        atomic_write_text(spec_path, stamped)
-        updated.append(target.spec)
-    return updated
+
+    if _git_head_sha(root) != head_sha:
+        raise ValueError("HEAD changed during verification. Run verification again.")
+    _require_clean_covers(root, covered)
+    for spec, original in planned.items():
+        if (root / spec).read_text(encoding="utf-8") != original:
+            raise ValueError(
+                f"Spec {spec} changed during verification. Review it first."
+            )
+    for spec, original in planned.items():
+        path = root / spec
+        atomic_write_text(path, _stamp_sync_header(path, head_sha, original))
+    return list(planned)
+
+
+def _require_clean_covers(root: Path, covers: set[str]) -> None:
+    dirty = _git_run(root, ["status", "--porcelain", "--", *sorted(covers)])
+    if dirty.returncode:
+        raise ValueError(f"Cannot check covered paths: {dirty.stderr}")
+    if dirty.stdout.strip():
+        raise ValueError("Covered files have uncommitted edits. Commit changes first.")

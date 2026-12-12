@@ -354,6 +354,29 @@ def audit_dependencies(
             warnings=warnings,
         )
 
+    for manifest, lock, enabled in (
+        (root / "pyproject.toml", "uv.lock", "python" in config.stacks),
+        (
+            root / config.web_dir / "package.json",
+            "pnpm-lock.yaml",
+            has_typescript_stack(config.stacks),
+        ),
+    ):
+        if enabled and manifest.is_file() and not (manifest.parent / lock).is_file():
+            warnings.append(
+                f"Missing {lock} beside {manifest.name}. Sync dependencies first."
+            )
+    warnings.extend(
+        f"No locked version for {dep.ecosystem} dependency {dep.name}."
+        for dep in statuses
+        if dep.locked_version is None
+    )
+    matched = {(s.path, s.line) for dep in statuses for s in dep.shims}
+    warnings.extend(
+        f"{s.path}:{s.line} SHIM({s.package}) has no matching locked dependency."
+        for s in shims
+        if (s.path, s.line) not in matched
+    )
     return DepAuditReport(
         ok=not (strict and bool(warnings)),
         offline=offline,

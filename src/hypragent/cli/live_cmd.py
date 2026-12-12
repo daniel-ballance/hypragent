@@ -30,8 +30,9 @@ def live_cmd(
     from hypragent.config import load_config, resolve_project_root
     from hypragent.live import run_live_validation
 
-    root = resolve_project_root(require_existing_dir(path, as_json=as_json))
+    root = require_existing_dir(path, as_json=as_json)
     try:
+        root = resolve_project_root(root)
         config = load_config(root)
         report = run_live_validation(root, config, target_filter=target)
     except (ValueError, OSError) as exc:
@@ -43,6 +44,9 @@ def live_cmd(
             raise typer.Exit(code=1)
         return
 
+    if report.skipped:
+        console.print(f"[yellow]SKIP[/yellow] {escape(report.summary or '')}")
+        return
     for outcome in report.targets:
         meta = f"({outcome.kind}, {outcome.tier}, {outcome.duration_ms}ms)"
         if outcome.ok:

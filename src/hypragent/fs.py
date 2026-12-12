@@ -43,7 +43,7 @@ def atomic_write_text(
             temp_path.unlink(missing_ok=True)
 
 
-def _strip_jsonc_comments(raw: str) -> str:
+def _strip_jsonc_comments(raw: str, comments: list[str] | None = None) -> str:
     """Strip `//` and `/* ... */` comments outside JSON string literals."""
     out: list[str] = []
     i = 0
@@ -67,14 +67,19 @@ def _strip_jsonc_comments(raw: str) -> str:
             i += 1
             continue
         if ch == "/" and i + 1 < n and raw[i + 1] == "/":
+            start = i
             i += 2
             while i < n and raw[i] not in "\r\n":
                 i += 1
+            if comments is not None:
+                comments.append(raw[start:i])
             continue
         if ch == "/" and i + 1 < n and raw[i + 1] == "*":
             end = raw.find("*/", i + 2)
             if end == -1:
                 raise ValueError("Unterminated block comment in JSONC.")
+            if comments is not None:
+                comments.append(raw[i : end + 2])
             # Preserve newlines so JSON decode error line numbers stay accurate.
             out.append("\n" * raw[i : end + 2].count("\n"))
             i = end + 2
@@ -145,6 +150,13 @@ def read_json_object(path: Path) -> dict[str, object]:
 def format_json(data: dict[str, object]) -> str:
     """Serialize a JSON object with 2-space indent, UTF-8 preserved, and LF ending."""
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def format_jsonc_update(original: str, data: dict[str, object]) -> str:
+    """Keep existing JSONC comments as a preamble when rewriting managed keys."""
+    comments: list[str] = []
+    _strip_jsonc_comments(original, comments)
+    return "".join(f"{comment}\n" for comment in comments) + format_json(data)
 
 
 def clean_subprocess_env() -> dict[str, str]:

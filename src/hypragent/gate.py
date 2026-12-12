@@ -6,12 +6,13 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from hypragent.config import HypragentConfig, resolve_project_root
 from hypragent.deps import audit_dependencies
-from hypragent.diagnostics import Diagnostic
+from hypragent.diagnostics import CheckReport, Diagnostic
 from hypragent.fs import clean_subprocess_env
 from hypragent.hooks import check_hooks
 from hypragent.hygiene import check_hygiene
@@ -19,7 +20,7 @@ from hypragent.live import run_live_validation
 from hypragent.perf import check_perf
 from hypragent.shims import check_shims
 from hypragent.steps import GateStep, pipeline_steps
-from hypragent.tests_audit import check_tests
+from hypragent.tests_audit import check_tests, duration_diagnostics
 from hypragent.verify import check_verify
 from hypragent.vscode import check_vscode
 
@@ -40,7 +41,18 @@ class StepOutcome(BaseModel):
     command: str
     stage: int = 1
     output: str = ""
+    summary: str = ""
+    skipped: bool = False
+    diagnostics: list[Diagnostic] = Field(default_factory=list)
+    evidence: dict[str, object] = Field(default_factory=dict)
     duration_ms: int = 0
+
+    @computed_field
+    @property
+    def status(self) -> Literal["pass", "fail", "skip"]:
+        if self.skipped:
+            return "skip"
+        return "pass" if self.ok else "fail"
 
 
 class GateResult(BaseModel):
@@ -50,6 +62,7 @@ class GateResult(BaseModel):
     stage: int = 1
     from_stage: int = 1
     through_stage: int = 1
+    project_root: str = ""
     steps: list[StepOutcome] = Field(default_factory=list)
     failed_step: str | None = None
     duration_ms: int = 0
@@ -60,6 +73,8 @@ def _format_diagnostics(diagnostics: list[Diagnostic]) -> str:
     for item in diagnostics:
         loc = f"{item.path}:{item.line}" if item.line is not None else (item.path or "")
         lines.append(f"[{item.rule}] {loc} {item.message}".strip())
+        if item.hint is not None:
+            lines.append(f"  hint: {item.hint}")
     return "\n".join(lines)
 
 
@@ -67,14 +82,24 @@ def _outcome_from_report(
     step: GateStep,
     *,
     ok: bool,
-    output: str,
+    output: str = "",
+    summary: str = "",
+    skipped: bool = False,
+    diagnostics: list[Diagnostic] | None = None,
+    evidence: dict[str, object] | None = None,
 ) -> StepOutcome:
     return StepOutcome(
         name=step.name,
         ok=ok,
         command=step.shell_command(),
         stage=step.stage,
-        output=output,
+        output="\n".join(
+            filter(None, (output, _format_diagnostics(diagnostics or [])))
+        ),
+        summary=summary,
+        skipped=skipped,
+        diagnostics=diagnostics or [],
+        evidence=evidence or {},
     )
 
 
@@ -83,20 +108,45 @@ def _run_in_process_check(
     project_root: Path,
     config: HypragentConfig,
 ) -> StepOutcome | None:
+    if step.skip_reason is not None:
+        return _outcome_from_report(
+            step, ok=True, skipped=True, summary=step.skip_reason
+        )
     if not step.argv or step.argv[0] != "hypragent":
         return None
     sub = step.argv[1] if len(step.argv) > 1 else ""
     if sub == "deps":
-        dep_report = audit_dependencies(project_root, config, offline=True, strict=True)
-        return _outcome_from_report(
-            step, ok=dep_report.ok, output="\n".join(dep_report.warnings)
+        dep_report = audit_dependencies(
+            project_root,
+            config,
+            offline="--offline" in step.argv,
+            strict="--strict" in step.argv,
         )
-    if sub == "vscode":
-        drift = check_vscode(project_root, config)
-        return _outcome_from_report(step, ok=not drift, output="\n".join(drift))
-    if sub == "hooks":
-        drift = check_hooks(project_root, config)
-        return _outcome_from_report(step, ok=not drift, output="\n".join(drift))
+        return _outcome_from_report(
+            step,
+            ok=dep_report.ok,
+            output="\n".join(dep_report.warnings),
+            summary=(
+                f"{len(dep_report.dependencies)} dependencies. "
+                "Registry freshness unchecked (offline)."
+            ),
+            evidence=dep_report.model_dump(),
+        )
+    if sub in ("vscode", "hooks"):
+        check = check_vscode if sub == "vscode" else check_hooks
+        drift = check(project_root, config)
+        return _outcome_from_report(
+            step,
+            ok=not drift,
+            diagnostics=[
+                Diagnostic(
+                    rule=f"{sub}:drift",
+                    message=issue,
+                    hint=f"Preview changes with hypragent {sub} sync --dry-run.",
+                )
+                for issue in drift
+            ],
+        )
     checkers = {
         "hygiene": check_hygiene,
         "shims": check_shims,
@@ -112,11 +162,16 @@ def _run_in_process_check(
     return _outcome_from_report(
         step,
         ok=report.ok,
-        output=_format_diagnostics(report.diagnostics),
+        summary=report.summary or "",
+        skipped=report.skipped,
+        diagnostics=report.diagnostics,
+        evidence=report.model_dump(exclude=set(CheckReport.model_fields)),
     )
 
 
-def _run_shell_step(step: GateStep, project_root: Path) -> StepOutcome:
+def _run_shell_step(
+    step: GateStep, project_root: Path, config: HypragentConfig
+) -> StepOutcome:
     cwd = (project_root / step.cwd_rel).resolve()
     try:
         proc = subprocess.run(
@@ -130,7 +185,18 @@ def _run_shell_step(step: GateStep, project_root: Path) -> StepOutcome:
     except OSError as exc:
         return _outcome_from_report(step, ok=False, output=str(exc))
     parts = [chunk.strip() for chunk in (proc.stdout, proc.stderr) if chunk.strip()]
-    return _outcome_from_report(step, ok=proc.returncode == 0, output="\n".join(parts))
+    limit = config.tests.max_test_duration_ms
+    diagnostics = (
+        duration_diagnostics(proc.stdout, limit)
+        if step.name == "pytest" and limit is not None
+        else []
+    )
+    return _outcome_from_report(
+        step,
+        ok=proc.returncode == 0 and not diagnostics,
+        output="\n".join(parts),
+        diagnostics=diagnostics,
+    )
 
 
 def run_pipeline_gate(
@@ -164,7 +230,7 @@ def run_pipeline_gate(
         step_start = time.perf_counter()
         outcome = _run_in_process_check(step, root, config)
         if outcome is None:
-            outcome = _run_shell_step(step, root)
+            outcome = _run_shell_step(step, root, config)
         elapsed_ms = int((time.perf_counter() - step_start) * 1000)
         outcome = outcome.model_copy(update={"duration_ms": elapsed_ms})
         outcomes.append(outcome)
@@ -177,7 +243,13 @@ def run_pipeline_gate(
                 break
 
     total_ms = int((time.perf_counter() - gate_start) * 1000)
+    if failed_step is None and all(
+        step.setup or outcome.skipped
+        for step, outcome in zip(steps, outcomes, strict=True)
+    ):
+        failed_step = "no checks ran"
     return GateResult(
+        project_root=str(root),
         ok=failed_step is None,
         stage=through_stage,
         from_stage=from_stage,
