@@ -98,7 +98,27 @@ def cache(folder: Path):
     )
 
 
-def shell(folder: Path, command: str, treatment=False, timeout=90):
+def runtime_mounts(runtime: str):
+    if runtime == "python":
+        packages = next((LOCAL / "tool/lib").glob("python*/site-packages"))
+        return ["--ro-bind", packages, "/deps", "--tmpfs", "/deps/hypragent"], ""
+    if runtime in {"typescript", "fullstack"}:
+        node = shutil.which("node")
+        if not node:
+            raise RuntimeError(
+                "History tasks require Node with native TypeScript support"
+            )
+        return ["--ro-bind", Path(node).resolve(), "/tools/node"], ""
+    if runtime == "rust":
+        rustup = Path.home() / ".cargo/bin/rustup"
+        rustc = subprocess.check_output(
+            [rustup if rustup.exists() else "rustup", "which", "rustc"], text=True
+        )
+        return ["--ro-bind", Path(rustc.strip()).parents[1], "/rust"], "/rust/bin:"
+    raise ValueError(f"Unknown runtime: {runtime}")
+
+
+def sandbox_command(folder: Path, command: str, treatment=False, *, runtime=None):
     tool = LOCAL / "tool"
     python = (tool / "bin/python").resolve().parents[1]
     alias = (tool / "bin/python").readlink().parents[1]
@@ -147,6 +167,10 @@ def shell(folder: Path, command: str, treatment=False, timeout=90):
         "/work",
     ]
     path = f"/tools:{python}/bin:/usr/bin"
+    if runtime:
+        mounts, prefix = runtime_mounts(runtime)
+        args.extend(mounts)
+        path = prefix + path
     if alias != python:
         args += ["--ro-bind", python, alias]
     if treatment:
@@ -165,9 +189,15 @@ def shell(folder: Path, command: str, treatment=False, timeout=90):
         GIT_COMMITTER_NAME="Developer",
         GIT_COMMITTER_EMAIL="dev@example.org",
     )
+    args.append("--clearenv")
+    for key, value in env.items():
+        args.extend(["--setenv", key, value])
+    return [str(item) for item in (*args, "/bin/bash", "-c", command)]
+
+
+def shell(folder: Path, command: str, treatment=False, timeout=90, *, runtime=None):
     return subprocess.run(
-        [*args, "/bin/bash", "-c", command],
-        env=env,
+        sandbox_command(folder, command, treatment, runtime=runtime),
         text=True,
         errors="replace",
         stdout=subprocess.PIPE,

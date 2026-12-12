@@ -11,6 +11,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from . import history
 from .sandbox import LOCAL, ROOT, provision, shell
 
 
@@ -56,35 +57,55 @@ def digest(folder):
     return h.hexdigest()
 
 
-def fingerprints():
+def oracle_hash(task):
+    if task in history.TASKS:
+        return digest(history.CASES)
+    return hashlib.sha256((ROOT / "tasks/oracle.py").read_bytes()).hexdigest()
+
+
+def fingerprints(suite="pilot"):
     package = next((LOCAL / "tool/lib").glob("python*/site-packages/hypragent"))
+    if suite == "history":
+        cases = digest(history.CASES)
+        return dict(
+            fixtures=cases,
+            tool=digest(package),
+            oracle=cases,
+            harness=digest(Path(__file__).parent),
+        )
     return dict(
         fixtures=digest(ROOT / "fixtures"),
         tool=digest(package),
-        oracle=hashlib.sha256((ROOT / "tasks/oracle.py").read_bytes()).hexdigest(),
+        oracle=oracle_hash(None),
     )
 
 
 def verify_inputs(root):
     data = read(root / "plan.json")
-    for key, value in fingerprints().items():
+    suite = data.get("config", {}).get("suite")
+    current = fingerprints(suite) if suite else fingerprints()
+    for key, value in current.items():
         if key in data and data[key] != value:
             raise ValueError(f"{key} changed since planning. Create a new experiment.")
 
 
-def plan(root):
+def plan(root, suite="pilot"):
     config = tomllib.loads((ROOT / "pilot.toml").read_text())
+    if suite == "history":
+        config.update(suite=suite, tasks=list(history.TASKS))
+        prompts = {task: spec["prompt"] for task, spec in history.TASKS.items()}
+    else:
+        prompts = {
+            t: (ROOT / "tasks" / t / "prompt.md").read_text() for t in config["tasks"]
+        }
     root.mkdir(parents=True, exist_ok=True)
     write(
         root / "plan.json",
         dict(
             config=config,
             rows=schedule(config),
-            **fingerprints(),
-            prompts={
-                t: (ROOT / "tasks" / t / "prompt.md").read_text()
-                for t in config["tasks"]
-            },
+            **fingerprints(suite),
+            prompts=prompts,
         ),
     )
 
@@ -94,7 +115,10 @@ def start(root, row):
         raise ValueError("Trial not in plan")
     folder = root / row["id"]
     folder.mkdir()
-    provision(folder, row["arm"] == "treatment")
+    if row.get("task") in history.TASKS:
+        history.provision(folder, row["task"], row["arm"] == "treatment")
+    else:
+        provision(folder, row["arm"] == "treatment")
     run = folder / "run"
     run.write_text(
         "#!/bin/sh\nexec "
@@ -135,7 +159,18 @@ def execute(folder, args):
     else:
         raise SystemExit("Pass a single shell string or - for stdin.")
     try:
-        proc = shell(folder, command, row["arm"] == "treatment", timeout=remaining)
+        runtime = history.TASKS.get(row["task"], {}).get("runtime")
+        treatment = row["arm"] == "treatment"
+        if runtime and args == ["--check"]:
+            proc = history.run_checks(folder, row["task"], treatment, remaining)
+        else:
+            proc = shell(
+                folder,
+                command,
+                treatment and not runtime,
+                timeout=remaining,
+                runtime=runtime,
+            )
     except subprocess.TimeoutExpired:
         write(
             folder / "submission.json",

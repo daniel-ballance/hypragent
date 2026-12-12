@@ -6,6 +6,56 @@ fresh installation. A separate replay measures what the gate can detect.
 
 [First pilot and limitations](reports/pilot/README.md) · [All assignments](reports/pilot/trials.csv)
 
+## Historical benchmark
+
+The [case manifest](history/tasks.toml) records the upstream repository, fix,
+source file and prompt for ten tasks. Three use the actual `src/hypragent`
+tree from each fix and its parent. Seven are self-contained reproductions
+of bugs in Ara and modular-agent. The latter preserve selected behaviors
+and add explicit edge cases and dependency constraints. They require no
+access to those repositories.
+
+| Runtime | Cases | What independent checks exercise |
+| --- | --- | --- |
+| Python | cleanup, numeric, boundaries | Git cleanup, strict validation, relative and aliased imports |
+| TypeScript | badges, usage | Live and saved state reconciliation, cached token accounting |
+| Rust | handshake, sessions, activity | Negotiation and retries, stable ordering, erased history |
+| Python HTTP and TypeScript | surfaces, context | Refresh races and wire formats, strict JSON over loopback |
+
+Use the Linux prerequisites below, a full Git checkout, Node with native
+TypeScript support, and a rustup toolchain with Rust 2024 and a system
+linker. From `evals/`, prepare and calibrate before starting an experiment.
+
+```bash
+uv run heval prepare ..
+uv run heval calibrate
+uv run heval plan results/history-01 --suite history
+uv run heval dispatch results/history-01 > results/history-01/jobs.jsonl
+```
+
+Calibration checks that the old code passes the public regressions and core
+API check, fails a hidden assertion and fails the live example. Each fix
+must pass all four checks. Planning reuses the model settings, seed, time
+limit and repetition count in [pilot.toml](pilot.toml). At the defaults
+this produces 60 pairs and 120 assignments. These commands launch no models.
+
+- Both groups see the same prompt, sources, public checks, `make example`
+  and expected output. Launcher `--check` runs `make check` for both groups.
+  Treatment also runs the example through `hypragent live` after success.
+  The launcher keeps the installed tool outside the sandbox to avoid
+  revealing the fixes to the Python tasks.
+- Run the same evaluate, replay, report and review commands below with the
+  history run directory. Scoring uses fresh copies of submitted `src/` and
+  independent drivers. A pass requires regressions, hidden behavior and a
+  core API that still runs after removing the specified adapter. Python
+  also checks for eager CLI imports. The build column is blank because
+  there is no separate package install. Replay measures the live example
+  alone. TypeScript runs directly in Node without static type checking.
+- The architecture check covers a specific dependency direction. Four
+  [negative controls](tests/test_history.py) deliberately introduce coupling
+  while preserving behavior. Use the [review rubric](RUBRIC.md) for broader
+  questions about maintainability.
+
 ## Run locally
 
 Use Linux with unprivileged user namespaces, Bubblewrap, Git, GNU Make,
@@ -71,7 +121,7 @@ uv run heval review results/run-02
 - Report writes a CSV and JSON. It refuses unaccounted assignments. Pairing
   uses model, task and repetition. Missing submissions stay visible in the
   totals. Timing is measured between the first launcher use and submission.
-- Review exports shuffled Python source and test diffs. Share only the review
+- Review exports shuffled Python, TypeScript and Rust source and test diffs. Share only the review
   directory with a reviewer. Keep the key private until review is complete.
   Follow [the rubric](RUBRIC.md). Code can still reveal the model or tools.
 - Raw logs and submitted solutions live under the ignored results directory.
@@ -87,7 +137,7 @@ host model is instructed to work only through this launcher. A host with
 unrestricted shell tools could ignore that instruction. Use separate worker
 machines and a remote grading service for adversarial evaluations.
 
-The primary comparison measures the whole configured workflow. To isolate
+The original pilot measures the whole configured workflow. To isolate
 one rule, vary only that rule in a future paired experiment. Choose the
 acceptance criteria and scoring rules before launch and keep new cases
 separate from the inputs used to tune a check.

@@ -1,6 +1,5 @@
 """Score shipped behavior from a fresh non-editable install, outside the checkout."""
 
-import hashlib
 import json
 import shlex
 import shutil
@@ -9,8 +8,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from . import history
 from .sandbox import ROOT, cache, shell
-from .trials import read, write
+from .trials import oracle_hash, read, write
 
 ORACLE = ROOT / "tasks/oracle.py"
 
@@ -45,6 +45,8 @@ def exercise(folder, task):
 
 
 def assess(source, task):
+    if task in history.TASKS:
+        return dict(oracle=oracle_hash(task), **history.assess(source, task))
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
         cache(folder)
@@ -53,7 +55,7 @@ def assess(source, task):
         result = {
             "build": install.returncode == 0,
             "install_log": install.stdout[-1400:],
-            "oracle": hashlib.sha256(ORACLE.read_bytes()).hexdigest(),
+            "oracle": oracle_hash(task),
         }
         if result["build"]:
             for name, key in [("regression", "regression"), (task, "acceptance")]:
@@ -87,6 +89,16 @@ def replay(root, workers=4):
         trial = root / row["id"]
         output = trial / "replay.json"
         if output.exists() or not (trial / "score.json").exists():
+            return
+        if row["task"] in history.TASKS:
+            result = history.check(trial / "solution", row["task"], "live")
+            write(
+                output,
+                dict(
+                    ok=result["ok"],
+                    failures={} if result["ok"] else {"live": result["output"]},
+                ),
+            )
             return
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)

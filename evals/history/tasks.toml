@@ -1,0 +1,89 @@
+[cleanup]
+adapter = "hypragent/cli.py"
+expected = "# Heading\n"
+runtime = "python"
+repo = "hypragent"
+fix = "2ac258dd313e37bbd939677f09a12f7f75850455"
+path = "src/hypragent/commits.py"
+prompt = """Add cleanup_mode to cleanup_git_message and validate_commit_message. Support Git strip, whitespace, scissors and verbatim (normalize CRLF). Preserve the legacy strip_comments option when mode is omitted. Respect custom prefixes and detect an auto prefix from the Git comment instructions. Preserve headings outside strip mode, cut at the scissors line for strip/scissors, and validate the resulting subject."""
+
+[numeric]
+adapter = "hypragent/cli"
+expected = "rejected\n"
+runtime = "python"
+repo = "hypragent"
+fix = "7f4798b2eae2f54c2aa3bdc31921ffd41ac29b33"
+path = "src/hypragent/stage_config.py"
+prompt = """Harden the public Pydantic config models. Require strict integers for caps, commit header length, test limits, benchmark run counts and warmups. Reject non-finite performance budgets, including bundle limits, regression thresholds and benchmark times. Keep optional limits, valid zeroes, fractional budgets, defaults and existing ranges working."""
+
+[boundaries]
+adapter = "hypragent/cli"
+expected = "1\n"
+runtime = "python"
+repo = "hypragent"
+fix = "c6ea324f9da11c5cac8f4ed04094b6c5be4bb471"
+path = "src/hypragent/hygiene.py"
+prompt = """Fix Python forbid_imports enforcement in check_hygiene. Resolve relative imports using the source root, inspect each imported name even under aliases, and match path and module components exactly. Preserve direct import handling, line and file diagnostics. Do not flag strings, comments, similarly named sibling directories or unrelated imports."""
+
+[badges]
+expected = "0/0/0\n"
+adapter = "view.ts"
+runtime = "typescript"
+repo = "ara"
+fix = "13e1e492ae6593bba719815055b4d935dc3ae796"
+path = "ara-web/src/lib/threadLifecycle.ts"
+prompt = """Fix the drawer counts. Count a project/thread pair once, ignore archived and active pairs and filter to visible projects (empty means all). Include live-only pairs. Live status overrides saved status. Approval or answer beats running, then unread (error, unseen done/failed, or expired snooze). No double counts. Preserve the pure counts API so the worker can use it without the view."""
+
+[usage]
+expected = "4\n"
+adapter = "display.ts"
+runtime = "typescript"
+repo = "modular-agent"
+fix = "1c34f5bb4e1d54c079221d19f046175743edd80e"
+path = "typescript/packages/subscription/src/responses.ts"
+prompt = """Normalize Responses billing in message(). Input tokens include cached reads. Return uncached input floored at zero, cacheRead, output, cacheWrite and cost (last two zero). Missing counters default to zero. Omit usage entirely if usage is absent or not an object, preserving explicit zeroes. Keep content and status unchanged. The adapter must run without the display module."""
+
+[handshake]
+expected = "Ok(1)\n"
+adapter = "cli.rs"
+runtime = "rust"
+repo = "modular-agent"
+fix = "55c6c706f7e84ee4775fead1ba97d66b6354c17a"
+path = "rust/crates/interface-acp/src/lib.rs"
+prompt = """Fix ACP initialize negotiation. Accept positive integral finite offers at or above 1, selecting our highest supported version (1). Both existing binding strings remain supported independently of the offer. Invalid offers or bindings must leave the connection available to retry. A successful handshake consumes it. Keep the protocol usable without the CLI."""
+
+[sessions]
+expected = "a  p\n"
+adapter = "text.rs"
+runtime = "rust"
+repo = "modular-agent"
+fix = "e3e089115a850f1dfd7a53f61c43b165b926519c"
+path = "rust/crates/standard/src/main.rs"
+prompt = """Align session listing and resume. Sort descending by last activity with ascending ID ties, scoped to the given project or all if None. Resume picks the first matching session. Render one line per session, ID then exactly two spaces then unmodified project then LF. Preserve the input. Keep ordered and resume available without the text renderer."""
+
+[activity]
+expected = "0\n"
+adapter = "store.rs"
+runtime = "rust"
+repo = "modular-agent"
+fix = "2fe86a45ccc492eb92126a5bd98675bd2787b6ee"
+path = "rust/crates/sdk/src/history.rs"
+prompt = """Align saved session metadata with listings. Activity comes from the final entry in append order, even for out-of-order times. Empty and erased final entries report zero. Fix info, list and restore through the shared metadata API. Preserve listing order and IDs. The metadata API must still work when persistence is unavailable."""
+
+[surfaces]
+expected = "chat,files\n"
+adapter = "view.ts"
+runtime = "fullstack"
+repo = "ara"
+fix = "7b64d3a3d7dcbc94a973b78894528afa24691b0e"
+path = "ara-app/src/renderer/src/lib/appStore.svelte.ts"
+prompt = """Fix thread surfaces on mount and refresh. Accept direct projections and legacy surfaces envelopes from the HTTP endpoint. Validate integer revision and string array, allow an empty list to clear, and keep the last good state on invalid responses or HTTP errors. Ignore late responses after navigation. Preserve the wire API. The client must be usable without a UI."""
+
+[context]
+expected = "7\n"
+adapter = "endpoint.py"
+runtime = "fullstack"
+repo = "ara"
+fix = "f8c957cad241e89787c5d1736b8d46ed03048db2"
+path = "ara-core/src/ara/core/runtime/codriver.py"
+prompt = """Make the context endpoint emit strict JSON even for nested non-finite numbers. Replace only those numbers with null. Preserve the input state, keys, strings, page revision, finite floats, lists and booleans. Keep the TypeScript consumer interoperable. Serialization must remain usable without an HTTP server."""

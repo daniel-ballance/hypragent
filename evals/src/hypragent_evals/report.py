@@ -2,15 +2,16 @@
 
 import csv
 import difflib
-import hashlib
 import json
 import random
 from collections import Counter, defaultdict
+from pathlib import Path
 from statistics import median
+from tempfile import TemporaryDirectory
 
-from .evaluator import ORACLE
+from . import history
 from .sandbox import ROOT
-from .trials import read, write
+from .trials import oracle_hash, read, write
 
 ARMS = ("control", "treatment")
 
@@ -24,12 +25,19 @@ def submitted(root, row):
     if not (folder / "score.json").exists():
         raise ValueError(f"Trial {row['id']} has no score or nonresponse record")
     result = read(folder / "score.json")
-    if result["oracle"] != hashlib.sha256(ORACLE.read_bytes()).hexdigest():
+    if result["oracle"] != oracle_hash(row["task"]):
         raise ValueError("Acceptance suite changed. Re-evaluate in a separate run.")
     sub = read(folder / "submission.json")
     acceptance = result.get("acceptance", {}).get("ok")
     regression = result.get("regression", {}).get("ok")
-    passed = result["build"] and acceptance and regression and sub["claim"] != "timeout"
+    architecture = result.get("architecture", {}).get("ok")
+    passed = bool(
+        result["build"] is not False
+        and acceptance
+        and regression
+        and (row["task"] not in history.TASKS or architecture is True)
+        and sub["claim"] != "timeout"
+    )
     replay = folder / "replay.json"
     usage = folder / "usage.json"
     events = [
@@ -41,6 +49,7 @@ def submitted(root, row):
         **sub,
         build=result["build"],
         acceptance=acceptance,
+        architecture=architecture,
         regression=regression,
         passed=passed,
         false_green=sub["claim"] == "complete" and not passed,
@@ -84,6 +93,7 @@ def aggregate(rows):
             submissions=len(sub),
             passed=sum(r["passed"] for r in sub),
             paired_passed=sum(p[i]["passed"] for p in matched),
+            architecture_failures=sum(r.get("architecture") is False for r in sub),
             claims=sum(r["claim"] == "complete" for r in sub),
             false_greens=sum(r["false_green"] for r in sub),
             regressions=sum(r["regression"] is False for r in sub),
@@ -122,17 +132,27 @@ def review(root):
     random.Random(plan["config"]["seed"] + 1).shuffle(rows)
     target = root / "review"
     target.mkdir()
+    with TemporaryDirectory() as tmp:
+        _write_reviews(root, plan, rows, target, Path(tmp))
+
+
+def _write_reviews(root, plan, rows, target, tmp):
     key = {}
     for i, row in enumerate(rows, 1):
         name = f"case-{i:02}"
         key[name] = row["id"]
         before = ROOT / "fixtures/relay"
+        if row["task"] in history.TASKS:
+            before = tmp / row["task"]
+            if not before.exists():
+                history.sources(before, row["task"])
         after = root / row["id"] / "solution"
         files = {
             p.relative_to(d)
             for d in (before, after)
             for base in ("src", "tests")
-            for p in (d / base).rglob("*.py")
+            for p in (d / base).rglob("*")
+            if p.suffix in {".py", ".rs", ".ts"} and p.is_file()
         }
 
         def lines(p):
