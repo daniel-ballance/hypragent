@@ -119,7 +119,7 @@ def _run_in_process_check(
         return _outcome_from_report(
             step, ok=True, skipped=True, summary=step.skip_reason
         )
-    if not step.argv or step.argv[0] != "hypragent":
+    if step.project_command or not step.argv or step.argv[0] != "hypragent":
         return None
     sub = step.argv[1] if len(step.argv) > 1 else ""
     if sub == "deps":

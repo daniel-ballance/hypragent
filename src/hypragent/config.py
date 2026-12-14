@@ -296,6 +296,25 @@ class GateConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     skip: list[str] = Field(default_factory=list)
+    commands: dict[str, list[str]] | None = Field(
+        default=None,
+        min_length=1,
+        description="Use these named argv lists in place of the Stage 1 preset.",
+    )
+
+    @field_validator("commands")
+    @classmethod
+    def _validate_commands(
+        cls, value: dict[str, list[str]] | None
+    ) -> dict[str, list[str]] | None:
+        seen: set[str] = set()
+        for name, argv in (value or {}).items():
+            if not name.strip() or name.strip() != name or name.lower() in seen:
+                raise ValueError("Use distinct, non-blank names for gate commands.")
+            seen.add(name.lower())
+            if not argv or not argv[0].strip() or any("\0" in arg for arg in argv):
+                raise ValueError(f"Invalid argv for gate command {name!r}.")
+        return value
 
 
 class HypragentConfig(BaseModel):

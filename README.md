@@ -33,6 +33,29 @@ sandbox tests. These commands do not start model sessions.
 
 ## Adopt it in an existing project
 
+To start with your own checks, add this to `pyproject.toml`. Adjust the
+commands for your project and run
+`hypragent gate --through 3 --require-live version --compact` from the root
+or a subdirectory. This requires no initialization, hooks or editor settings.
+
+```toml
+[tool.hypragent.gate.commands]
+regressions = ["make", "test"]
+
+[[tool.hypragent.live.targets]]
+name = "version"
+command = ["relay", "--version"]
+expect_stdout = "relay"
+```
+
+Each entry is a command and its arguments, executed in order from the project
+root without a shell. The list replaces the entire Stage 1 preset, including
+Git checks. Other stages and explicit `--sync` still apply. In `package.json`,
+use the same keys under `hypragent.gate.commands` and `hypragent.live.targets`.
+Review project commands before running them in an unfamiliar checkout.
+
+For the managed setup, remove the custom commands and follow these steps.
+
 1. Run `hypragent init . --dry-run` and review the proposed changes.
 2. Run `hypragent init . --no-verify` to apply setup in a separate step.
    Review the diff and managed Git hooks. A failed verification leaves setup

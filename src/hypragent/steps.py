@@ -21,6 +21,7 @@ class GateStep:
     stage: int = 1
     skip_reason: str | None = None
     setup: bool = False
+    project_command: bool = False
 
     def shell_command(self) -> str:
         """Render the command for Makefiles, CI workflows, and README snippets."""
@@ -92,6 +93,15 @@ def stage1_steps(
 
     if include_sync:
         steps.extend(_sync_steps(config, 1))
+    if config.gate.commands is not None:
+        steps.extend(
+            GateStep(f"project: {name}", tuple(argv), project_command=True)
+            for name, argv in config.gate.commands.items()
+        )
+        if include_skipped:
+            return steps
+        return [s for s in _apply_skips(steps, config) if s.skip_reason is None]
+
     if include_hypragent_checks:
         if config.vscode.sync:
             steps.append(GateStep("vscode check", ("hypragent", "vscode", "check")))

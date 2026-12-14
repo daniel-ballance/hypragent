@@ -37,11 +37,12 @@ def vscode_sync(
     ] = False,
 ) -> None:
     """Generate or update `.vscode/settings.json` and `.vscode/extensions.json`."""
-    from hypragent.config import load_config
+    from hypragent.config import load_config, resolve_project_root
     from hypragent.vscode import sync_vscode
 
     root = require_existing_dir(path, as_json=as_json)
     try:
+        root = resolve_project_root(root)
         config = load_config(root)
         plans = sync_vscode(root, config, dry_run=dry_run)
     except (ValueError, OSError) as exc:
@@ -83,12 +84,13 @@ def vscode_check(
     ] = False,
 ) -> None:
     """Exit non-zero if `.vscode/` drifted from `pyproject.toml` or `package.json`."""
-    from hypragent.config import load_config
+    from hypragent.config import load_config, resolve_project_root
     from hypragent.diagnostics import Diagnostic
     from hypragent.vscode import check_vscode
 
     root = require_existing_dir(path, as_json=as_json)
     try:
+        root = resolve_project_root(root)
         config = load_config(root)
         issues = check_vscode(root, config)
     except (ValueError, OSError) as exc:
