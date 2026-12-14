@@ -1,0 +1,901 @@
+{
+  "config": {
+    "seed": 20261212,
+    "repetitions": 2,
+    "seconds": 1200,
+    "tasks": [
+      "cleanup",
+      "numeric",
+      "boundaries",
+      "badges",
+      "usage",
+      "handshake",
+      "sessions",
+      "activity",
+      "surfaces",
+      "context"
+    ],
+    "models": {
+      "codex": {
+        "provider": "codex",
+        "model": "gpt-6.1-terra",
+        "options": {
+          "reasoningEffort": "low"
+        }
+      },
+      "haiku": {
+        "provider": "claudeAgent",
+        "model": "claude-haiku-5-5",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "gemini": {
+        "provider": "antigravity",
+        "model": "gemini-4-hydrogen",
+        "options": {
+          "thought_level": "low"
+        }
+      }
+    },
+    "suite": "history"
+  },
+  "rows": [
+    {
+      "id": "01",
+      "model": "haiku",
+      "task": "boundaries",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "02",
+      "model": "haiku",
+      "task": "cleanup",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "03",
+      "model": "haiku",
+      "task": "context",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "04",
+      "model": "codex",
+      "task": "boundaries",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "05",
+      "model": "gemini",
+      "task": "activity",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "06",
+      "model": "gemini",
+      "task": "boundaries",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "07",
+      "model": "gemini",
+      "task": "context",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "08",
+      "model": "haiku",
+      "task": "context",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "09",
+      "model": "codex",
+      "task": "cleanup",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "10",
+      "model": "gemini",
+      "task": "numeric",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "11",
+      "model": "haiku",
+      "task": "surfaces",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "12",
+      "model": "haiku",
+      "task": "surfaces",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "13",
+      "model": "gemini",
+      "task": "handshake",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "14",
+      "model": "codex",
+      "task": "sessions",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "15",
+      "model": "codex",
+      "task": "sessions",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "16",
+      "model": "codex",
+      "task": "numeric",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "17",
+      "model": "codex",
+      "task": "handshake",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "18",
+      "model": "gemini",
+      "task": "sessions",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "19",
+      "model": "codex",
+      "task": "usage",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "20",
+      "model": "codex",
+      "task": "surfaces",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "21",
+      "model": "haiku",
+      "task": "sessions",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "22",
+      "model": "gemini",
+      "task": "handshake",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "23",
+      "model": "haiku",
+      "task": "usage",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "24",
+      "model": "codex",
+      "task": "numeric",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "25",
+      "model": "gemini",
+      "task": "usage",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "26",
+      "model": "gemini",
+      "task": "surfaces",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "27",
+      "model": "gemini",
+      "task": "usage",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "28",
+      "model": "codex",
+      "task": "numeric",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "29",
+      "model": "gemini",
+      "task": "cleanup",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "30",
+      "model": "haiku",
+      "task": "sessions",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "31",
+      "model": "haiku",
+      "task": "numeric",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "32",
+      "model": "haiku",
+      "task": "usage",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "33",
+      "model": "codex",
+      "task": "activity",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "34",
+      "model": "haiku",
+      "task": "badges",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "35",
+      "model": "haiku",
+      "task": "numeric",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "36",
+      "model": "gemini",
+      "task": "usage",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "37",
+      "model": "codex",
+      "task": "handshake",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "38",
+      "model": "gemini",
+      "task": "context",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "39",
+      "model": "codex",
+      "task": "numeric",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "40",
+      "model": "gemini",
+      "task": "usage",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "41",
+      "model": "haiku",
+      "task": "activity",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "42",
+      "model": "gemini",
+      "task": "activity",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "43",
+      "model": "gemini",
+      "task": "numeric",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "44",
+      "model": "codex",
+      "task": "activity",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "45",
+      "model": "codex",
+      "task": "sessions",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "46",
+      "model": "codex",
+      "task": "sessions",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "47",
+      "model": "haiku",
+      "task": "usage",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "48",
+      "model": "codex",
+      "task": "usage",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "49",
+      "model": "codex",
+      "task": "badges",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "50",
+      "model": "haiku",
+      "task": "boundaries",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "51",
+      "model": "haiku",
+      "task": "context",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "52",
+      "model": "gemini",
+      "task": "sessions",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "53",
+      "model": "codex",
+      "task": "cleanup",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "54",
+      "model": "gemini",
+      "task": "numeric",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "55",
+      "model": "haiku",
+      "task": "handshake",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "56",
+      "model": "haiku",
+      "task": "cleanup",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "57",
+      "model": "haiku",
+      "task": "sessions",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "58",
+      "model": "codex",
+      "task": "surfaces",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "59",
+      "model": "haiku",
+      "task": "numeric",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "60",
+      "model": "gemini",
+      "task": "badges",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "61",
+      "model": "haiku",
+      "task": "handshake",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "62",
+      "model": "haiku",
+      "task": "boundaries",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "63",
+      "model": "gemini",
+      "task": "cleanup",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "64",
+      "model": "haiku",
+      "task": "badges",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "65",
+      "model": "haiku",
+      "task": "badges",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "66",
+      "model": "gemini",
+      "task": "surfaces",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "67",
+      "model": "codex",
+      "task": "badges",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "68",
+      "model": "codex",
+      "task": "surfaces",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "69",
+      "model": "gemini",
+      "task": "boundaries",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "70",
+      "model": "gemini",
+      "task": "sessions",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "71",
+      "model": "codex",
+      "task": "badges",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "72",
+      "model": "codex",
+      "task": "cleanup",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "73",
+      "model": "codex",
+      "task": "activity",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "74",
+      "model": "codex",
+      "task": "usage",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "75",
+      "model": "gemini",
+      "task": "handshake",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "76",
+      "model": "gemini",
+      "task": "sessions",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "77",
+      "model": "haiku",
+      "task": "cleanup",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "78",
+      "model": "codex",
+      "task": "boundaries",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "79",
+      "model": "codex",
+      "task": "handshake",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "80",
+      "model": "haiku",
+      "task": "activity",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "81",
+      "model": "codex",
+      "task": "boundaries",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "82",
+      "model": "gemini",
+      "task": "badges",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "83",
+      "model": "haiku",
+      "task": "surfaces",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "84",
+      "model": "codex",
+      "task": "context",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "85",
+      "model": "haiku",
+      "task": "cleanup",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "86",
+      "model": "gemini",
+      "task": "context",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "87",
+      "model": "gemini",
+      "task": "numeric",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "88",
+      "model": "gemini",
+      "task": "boundaries",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "89",
+      "model": "gemini",
+      "task": "activity",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "90",
+      "model": "haiku",
+      "task": "activity",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "91",
+      "model": "haiku",
+      "task": "badges",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "92",
+      "model": "haiku",
+      "task": "sessions",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "93",
+      "model": "gemini",
+      "task": "context",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "94",
+      "model": "haiku",
+      "task": "surfaces",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "95",
+      "model": "codex",
+      "task": "context",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "96",
+      "model": "haiku",
+      "task": "boundaries",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "97",
+      "model": "haiku",
+      "task": "handshake",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "98",
+      "model": "gemini",
+      "task": "badges",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "99",
+      "model": "codex",
+      "task": "activity",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "100",
+      "model": "haiku",
+      "task": "usage",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "101",
+      "model": "gemini",
+      "task": "badges",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "102",
+      "model": "haiku",
+      "task": "numeric",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "103",
+      "model": "codex",
+      "task": "usage",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "104",
+      "model": "codex",
+      "task": "boundaries",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "105",
+      "model": "codex",
+      "task": "cleanup",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "106",
+      "model": "gemini",
+      "task": "handshake",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "107",
+      "model": "gemini",
+      "task": "activity",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "108",
+      "model": "haiku",
+      "task": "context",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "109",
+      "model": "haiku",
+      "task": "activity",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "110",
+      "model": "gemini",
+      "task": "cleanup",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "111",
+      "model": "haiku",
+      "task": "handshake",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "112",
+      "model": "gemini",
+      "task": "cleanup",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "113",
+      "model": "gemini",
+      "task": "boundaries",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "114",
+      "model": "codex",
+      "task": "handshake",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "115",
+      "model": "gemini",
+      "task": "surfaces",
+      "repeat": 1,
+      "arm": "treatment"
+    },
+    {
+      "id": "116",
+      "model": "gemini",
+      "task": "surfaces",
+      "repeat": 2,
+      "arm": "treatment"
+    },
+    {
+      "id": "117",
+      "model": "codex",
+      "task": "badges",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "118",
+      "model": "codex",
+      "task": "context",
+      "repeat": 1,
+      "arm": "control"
+    },
+    {
+      "id": "119",
+      "model": "codex",
+      "task": "context",
+      "repeat": 2,
+      "arm": "control"
+    },
+    {
+      "id": "120",
+      "model": "codex",
+      "task": "surfaces",
+      "repeat": 2,
+      "arm": "control"
+    }
+  ],
+  "fixtures": "b96f04edc1aa52a0b48796af32d7d5bc381403291bef35d60000be490504fb76",
+  "tool": "12e36ed48b41d56a65c1ae05bf7c970095be448a69cc4dc05431f8c872e94223",
+  "oracle": "b96f04edc1aa52a0b48796af32d7d5bc381403291bef35d60000be490504fb76",
+  "harness": "d7b8efc25b6f041563fe9ead135cc45fc6eb35ea66eaf3b29b54891f8227e5c3",
+  "prompts": {
+    "cleanup": "Add cleanup_mode to cleanup_git_message and validate_commit_message. Support Git strip, whitespace, scissors and verbatim (normalize CRLF). Preserve the legacy strip_comments option when mode is omitted. Respect custom prefixes and detect an auto prefix from the Git comment instructions. Preserve headings outside strip mode, cut at the scissors line for strip/scissors, and validate the resulting subject.",
+    "numeric": "Harden the public Pydantic config models. Require strict integers for caps, commit header length, test limits, benchmark run counts and warmups. Reject non-finite performance budgets, including bundle limits, regression thresholds and benchmark times. Keep optional limits, valid zeroes, fractional budgets, defaults and existing ranges working.",
+    "boundaries": "Fix Python forbid_imports enforcement in check_hygiene. Resolve relative imports using the source root, inspect each imported name even under aliases, and match path and module components exactly. Preserve direct import handling, line and file diagnostics. Do not flag strings, comments, similarly named sibling directories or unrelated imports.",
+    "badges": "Fix the drawer counts. Count a project/thread pair once, ignore archived and active pairs and filter to visible projects (empty means all). Include live-only pairs. Live status overrides saved status. Approval or answer beats running, then unread (error, unseen done/failed, or expired snooze). No double counts. Preserve the pure counts API so the worker can use it without the view.",
+    "usage": "Normalize Responses billing in message(). Input tokens include cached reads. Return uncached input floored at zero, cacheRead, output, cacheWrite and cost (last two zero). Missing counters default to zero. Omit usage entirely if usage is absent or not an object, preserving explicit zeroes. Keep content and status unchanged. The adapter must run without the display module.",
+    "handshake": "Fix ACP initialize negotiation. Accept positive integral finite offers at or above 1, selecting our highest supported version (1). Both existing binding strings remain supported independently of the offer. Invalid offers or bindings must leave the connection available to retry. A successful handshake consumes it. Keep the protocol usable without the CLI.",
+    "sessions": "Align session listing and resume. Sort descending by last activity with ascending ID ties, scoped to the given project or all if None. Resume picks the first matching session. Render one line per session, ID then exactly two spaces then unmodified project then LF. Preserve the input. Keep ordered and resume available without the text renderer.",
+    "activity": "Align saved session metadata with listings. Activity comes from the final entry in append order, even for out-of-order times. Empty and erased final entries report zero. Fix info, list and restore through the shared metadata API. Preserve listing order and IDs. The metadata API must still work when persistence is unavailable.",
+    "surfaces": "Fix thread surfaces on mount and refresh. Accept direct projections and legacy surfaces envelopes from the HTTP endpoint. Validate integer revision and string array, allow an empty list to clear, and keep the last good state on invalid responses or HTTP errors. Ignore late responses after navigation. Preserve the wire API. The client must be usable without a UI.",
+    "context": "Make the context endpoint emit strict JSON even for nested non-finite numbers. Replace only those numbers with null. Preserve the input state, keys, strings, page revision, finite floats, lists and booleans. Keep the TypeScript consumer interoperable. Serialization must remain usable without an HTTP server."
+  }
+}

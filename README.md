@@ -72,7 +72,10 @@ Configure checks in `pyproject.toml` under `[tool.hypragent]` or in the
 ## Check a change
 
 Start with an example of the behavior the user needs. For a bug, reproduce it
-before the fix. Run that example again after the change.
+before the fix. Run that example again after the change. Include an input
+that distinguishes a plausible partial fix. In [120 historical coding
+sessions](evals/reports/history-05892f3/README.md), every submission passed
+the original example, including nine that failed independent checks.
 
 - During edits, run the relevant test and a focused check such as
   `hypragent hygiene`. Use `hypragent gate` for Stage 1 integration.

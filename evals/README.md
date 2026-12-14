@@ -8,6 +8,9 @@ fresh installation. A separate replay measures what the gate can detect.
 
 ## Historical benchmark
 
+[Results from 120 sessions](reports/history-05892f3/README.md) include all
+60 matched pairs, a masked review and a separate replay of the missed cases.
+
 The [case manifest](history/tasks.toml) records the upstream repository, fix,
 source file and prompt for ten tasks. Three use the actual `src/hypragent`
 tree from each fix and its parent. Seven are self-contained reproductions
