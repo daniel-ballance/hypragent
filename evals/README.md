@@ -4,7 +4,7 @@ A paired experiment for coding agents. The primary outcome is working
 software that passes independent acceptance and regression checks after a
 fresh installation. A separate replay measures what the gate can detect.
 
-[First pilot and limitations](reports/pilot/README.md) · [All assignments](reports/pilot/trials.csv)
+[First pilot and limitations](reports/pilot/README.md) · [All assignments](reports/pilot/trials.csv) · [Developer workflow audit](reports/workflow-audit/README.md)
 
 ## Historical benchmark
 

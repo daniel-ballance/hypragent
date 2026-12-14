@@ -1,7 +1,9 @@
 # hypragent
 
-Hypragent gives people and coding agents a shared way to check a change. It
-supports Python, Rust extensions via PyO3 and Maturin, and TypeScript with
+Hypragent gives people and coding agents one command to check a change.
+Preview the checks, require an example of the behavior you care about, and
+get a short verdict with the full logs available for debugging. Projects
+can use Python, Rust extensions via PyO3 and Maturin, or TypeScript with
 optional React or Svelte.
 
 The two Python projects have separate lockfiles and environments.
@@ -65,6 +67,46 @@ before the fix. Run that example again after the change.
 | 3 | Configured live scenarios such as invoking the installed CLI. |
 | 4 | Configured import, bundle and benchmark budgets. |
 
+### Give an agent a verification workflow
+
+For a project created with `hypragent init my-cli --profile cli`, run these
+commands from `my-cli/` after installation.
+
+```bash
+hypragent gate --full --plan --json
+hypragent live --target cli-version --json
+hypragent gate --full --require-live cli-version --compact --report ../gate.json
+```
+
+1. Inspect the plan. It lists the resolved root, stacks, ordered commands,
+   targets and known skips. Even with `--sync`, planning only reads the
+   current checkout and Git metadata. Its JSON has `"mode": "plan"` and
+   carries no verdict. Review the target definitions before running code.
+2. Pick an example that exercises the change. A version check covers the
+   version command. For a new command, add a live target that would fail
+   without your change. Run it by name during edits.
+3. Require that example at handoff. Repeat `--require-live NAME` for each
+   required target. The gate rejects a missing or ambiguous name, a disabled
+   live step or a stage range excluding Stage 3 before setup. All other
+   selected checks still run, subject to fail-fast.
+
+`--compact` emits JSON. Read `ok`, the step statuses and `not_run` first.
+A skipped step has a reason. Steps listed in `not_run` were never reached.
+Failures include the command and up to ten diagnostics per step. Long
+messages and output show a truncation marker. Check `diagnostics_omitted`,
+`output_truncated` and the live evidence for logs and uncovered layers.
+
+`--report PATH` saves the full `--json` result from the same execution, even
+when checks fail. Paths are relative to the caller's working directory.
+Use a fresh filename per run. A completed run replaces the file, and a
+request rejected before execution writes no report. Logs can contain private
+data. Keep them out of version control.
+
+Exit 0 means the requested action succeeded, including a preview. Exit 1
+means the gate failed. Exit 2 indicates an invalid request, configuration
+or report destination. Check the exit code even if a CLI usage error leaves
+stdout empty.
+
 ### Check the actual CLI output
 
 Add live targets to `pyproject.toml` and run `hypragent live --json`. For
@@ -86,6 +128,12 @@ expect_exit_code = 2
 expect_stdout_exact = ""
 expect_stderr = "--invalid"
 forbid_stderr = ["Traceback"]
+
+[[tool.hypragent.live.targets]]
+name = "job-complete"
+kind = "cli"
+command = ["uv", "run", "relay", "status", "--json"]
+expect_json_contains = { ok = true, job = { state = "complete" } }
 ```
 
 - Commands default to exit code zero. Timeouts, signals and startup failures
@@ -94,9 +142,15 @@ forbid_stderr = ["Traceback"]
   compare UTF-8 bytes, including tabs, color escapes and trailing newlines.
   Choose one mode per stream. Use `forbid_stdout` or `forbid_stderr` to reject
   any listed string. Keep secrets out of checked-in targets and command logs.
+- `expect_json_contains` requires one UTF-8 JSON object with the specified
+  fields. Extra object keys are allowed at every depth. Array length and
+  order must match. Booleans differ from numbers. Duplicate keys, NaN,
+  Infinity and stray output fail. A mismatch identifies the field by JSON
+  Pointer, such as `/job/state`. Choose this mode instead of either stdout
+  text assertion when whitespace or key order can vary.
 - API and web targets use `expect_status` and apply stdout rules to the response
-  body. An exact or forbidden-string check fails if the body exceeds 1,000,000
-  bytes. Exit and stderr checks apply to commands and CLIs.
+  body. An exact, JSON or forbidden-string check fails if the body exceeds
+  1,000,000 bytes. Exit and stderr checks apply to commands and CLIs.
 
 ### Review exceptions
 
