@@ -191,6 +191,24 @@ expect_json_contains = { ok = true, job = { state = "complete" } }
   body. An exact, JSON or forbidden-string check fails if the body exceeds
   1,000,000 bytes. Exit and stderr checks apply to commands and CLIs.
 
+### Bound unattended checks and keep evidence
+
+External gate steps default to 600 seconds and 4 MiB per output stream.
+Set `timeout_seconds` and `max_output_bytes` under `[tool.hypragent.gate]` to
+change them. A timeout or overflow fails the step. The full report retains
+the captured prefix. Checkers, live probes, import budgets and benchmark
+iterations use their own `timeout_seconds` (120, 30, 30 and 60 respectively)
+and a 4 MiB stream limit. On POSIX, commands run in a new session and the
+runner stops remaining members of that process group at exit. Detached
+sessions and Windows descendants need separate supervision.
+
+Each live invocation creates a private `.hypragent/live/run-*/` directory
+for logs, `{artifacts_dir}` and its report. Follow the paths in each saved
+gate result. The base `report.json` points to the most recently published
+evidence and can change during another run. Use a distinct `--report` path
+per gate. Archive or remove old run directories according to your retention
+policy. Logs can contain sensitive output.
+
 ### Review exceptions
 
 - Function size and nesting limits apply to Python. Test source reads and

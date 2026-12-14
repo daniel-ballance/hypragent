@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from hypragent.fs import read_json_object
+from hypragent.process import DEFAULT_OUTPUT_LIMIT
 from hypragent.stage_config import (
     ImportBudgetRule,
     LiveConfig,
@@ -297,6 +298,8 @@ class GateConfig(BaseModel):
 
     skip: list[str] = Field(default_factory=list)
     frozen: bool = False
+    timeout_seconds: StrictInt = Field(default=600, ge=1)
+    max_output_bytes: StrictInt = Field(default=DEFAULT_OUTPUT_LIMIT, ge=1)
     commands: dict[str, list[str]] | None = Field(
         default=None,
         min_length=1,

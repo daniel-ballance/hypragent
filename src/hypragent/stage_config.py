@@ -254,6 +254,7 @@ class ImportBudgetRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
+    timeout_seconds: StrictInt = Field(default=30, ge=1)
     import_module: str | None = None
     cli_callable: str | None = None
     cli_args: list[str] = Field(default_factory=lambda: ["--help"])
@@ -298,6 +299,7 @@ class PerfBenchmark(BaseModel):
     name: str
     command: list[str]
     cwd: str = "."
+    timeout_seconds: StrictInt = Field(default=60, ge=1)
     runs: StrictInt = 5
     warmup: StrictInt = 1
     max_ms: float | None = Field(default=None, allow_inf_nan=False)
