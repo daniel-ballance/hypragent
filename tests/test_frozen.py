@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from zipfile import ZipFile
 
 import pytest
 from typer.testing import CliRunner
@@ -58,6 +59,19 @@ def test_missing_lock_never_created(tmp_path: Path) -> None:
     assert not (tmp_path / "node_modules").exists()
 
 
+@pytest.mark.parametrize("content", [b"", b"  \n# placeholder\n", b"{}\n"])
+def test_empty_lock_cannot_be_recreated_by_frozen_install(
+    tmp_path: Path, content: bytes
+) -> None:
+    (tmp_path / "package.json").write_text("{}")
+    lock = tmp_path / "pnpm-lock.yaml"
+    lock.write_bytes(content)
+    report = _frozen(tmp_path, "--sync", "--no-fail-fast")
+    assert "lockfileVersion" in report["steps"][0]["output"]
+    assert report["not_run"][0] == "pnpm install"
+    assert lock.read_bytes() == content
+
+
 @pytest.mark.skipif(shutil.which("pnpm") is None, reason="needs pnpm")
 def test_pnpm_workspace_member_checked_without_lock_rewrite(tmp_path: Path) -> None:
     manifest = tmp_path / "package.json"
@@ -93,12 +107,15 @@ def test_pnpm_workspace_member_checked_without_lock_rewrite(tmp_path: Path) -> N
     assert json.loads(res.stdout)["steps"][0]["name"] == "pnpm lock check"
     assert original == {p: p.read_bytes() for p in original}
     member.write_text('{"name":"lib","dependencies":{"missing":"1.0.0"}}')
-    original[member] = member.read_bytes()
+    stale = {**original, member: member.read_bytes()}
     report = _frozen(tmp_path, "--sync", "--no-fail-fast")
     assert report["failed_step"] == "pnpm lock check"
     assert report["not_run"] == ["pnpm install", "project: test"]
-    assert original == {p: p.read_bytes() for p in original}
+    assert stale == {p: p.read_bytes() for p in stale}
     assert not (tmp_path / "node_modules").exists()
+    member.write_bytes(original[member])
+    _frozen(tmp_path, "--sync", expected=0)
+    assert original == {p: p.read_bytes() for p in original}
 
 
 def test_plan_protects_all_builtin_installers(tmp_path: Path) -> None:
@@ -137,3 +154,37 @@ def test_shared_lock_uses_companion_importer(tmp_path: Path) -> None:
     res = runner.invoke(app, ["deps", str(tmp_path), "--offline", "--strict", "--json"])
     assert res.exit_code == 0, res.output
     assert json.loads(res.stdout)["dependencies"][0]["locked_version"] == "2.0.0"
+
+
+def test_frozen_check_detects_same_name_with_changed_constraint(tmp_path: Path) -> None:
+    # An offline index preserves the specifier. A path source overrides it in uv.
+    with ZipFile(tmp_path / "local_example-1.0-py3-none-any.whl", "w") as wheel:
+        wheel.writestr(
+            "local_example-1.0.dist-info/METADATA",
+            "Metadata-Version: 2.3\nName: local-example\nVersion: 1.0\n",
+        )
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text(
+        '[project]\nname="app"\nversion="1.0"\nrequires-python=">=3.12"\n'
+        'dependencies=["local-example>=1"]\n'
+        '[tool.uv]\nno-index=true\nfind-links=["."]\n'
+    )
+    subprocess.run(
+        ["uv", "lock", "--offline"],
+        check=True,
+        cwd=tmp_path,
+        env=clean_subprocess_env(),
+    )
+    stale = manifest.read_text().replace("local-example>=1", "local-example>=1000")
+    manifest.write_text(stale)
+    lock = tmp_path / "uv.lock"
+    before = lock.read_bytes()
+    audit = runner.invoke(
+        app, ["deps", str(tmp_path), "--strict", "--offline", "--json"]
+    )
+    assert audit.exit_code == 0, audit.output
+    assert json.loads(audit.stdout)["dependencies"][0]["name"] == "local-example"
+    result = _frozen(tmp_path, "--from-stage", "0", "--through", "0", "--sync")
+    assert result["failed_step"] == "uv lock --check"
+    assert manifest.read_text() == stale and lock.read_bytes() == before
+    assert not (tmp_path / ".venv").exists()
