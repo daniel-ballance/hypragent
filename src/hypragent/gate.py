@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -39,6 +39,8 @@ class StepOutcome(BaseModel):
     name: str
     ok: bool
     command: str
+    exit_code: int | None = None
+    setup: bool = False
     stage: int = 1
     output: str = ""
     summary: str = ""
@@ -64,6 +66,8 @@ class GateResult(BaseModel):
     through_stage: int = 1
     project_root: str = ""
     steps: list[StepOutcome] = Field(default_factory=list)
+    not_run: list[str] = Field(default_factory=list)
+    required_live: list[str] = Field(default_factory=list)
     failed_step: str | None = None
     duration_ms: int = 0
 
@@ -85,6 +89,7 @@ def _outcome_from_report(
     output: str = "",
     summary: str = "",
     skipped: bool = False,
+    exit_code: int | None = None,
     diagnostics: list[Diagnostic] | None = None,
     evidence: dict[str, object] | None = None,
 ) -> StepOutcome:
@@ -92,6 +97,8 @@ def _outcome_from_report(
         name=step.name,
         ok=ok,
         command=step.shell_command(),
+        setup=step.setup,
+        exit_code=exit_code,
         stage=step.stage,
         output="\n".join(
             filter(None, (output, _format_diagnostics(diagnostics or [])))
@@ -173,17 +180,15 @@ def _run_shell_step(
     step: GateStep, project_root: Path, config: HypragentConfig
 ) -> StepOutcome:
     cwd = (project_root / step.cwd_rel).resolve()
-    try:
-        proc = subprocess.run(
-            list(step.argv),
-            cwd=cwd,
-            env=clean_subprocess_env(),
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-    except OSError as exc:
-        return _outcome_from_report(step, ok=False, output=str(exc))
+    proc = subprocess.run(
+        list(step.argv),
+        cwd=cwd,
+        env=clean_subprocess_env(),
+        text=True,
+        errors="replace",
+        capture_output=True,
+        check=False,
+    )
     parts = [chunk.strip() for chunk in (proc.stdout, proc.stderr) if chunk.strip()]
     limit = config.tests.max_test_duration_ms
     diagnostics = (
@@ -194,9 +199,27 @@ def _run_shell_step(
     return _outcome_from_report(
         step,
         ok=proc.returncode == 0 and not diagnostics,
+        exit_code=proc.returncode,
         output="\n".join(parts),
         diagnostics=diagnostics,
     )
+
+
+def _run_step(step: GateStep, root: Path, config: HypragentConfig) -> StepOutcome:
+    """Keep earlier evidence when a check encounters unreadable or malformed data."""
+    try:
+        outcome = _run_in_process_check(step, root, config)
+        if outcome is not None:
+            return outcome
+        return _run_shell_step(step, root, config)
+    except (ValueError, OSError) as exc:
+        return _outcome_from_report(
+            step,
+            ok=False,
+            diagnostics=[
+                Diagnostic(rule="gate:step-error", message=f"{step.name}: {exc}")
+            ],
+        )
 
 
 def run_pipeline_gate(
@@ -207,6 +230,7 @@ def run_pipeline_gate(
     through_stage: int = 1,
     include_sync: bool = False,
     fail_fast: bool = True,
+    required_live: Sequence[str] = (),
     on_step_start: Callable[[GateStep, int, int], None] | None = None,
     on_step_done: Callable[[StepOutcome, int, int], None] | None = None,
 ) -> GateResult:
@@ -217,6 +241,7 @@ def run_pipeline_gate(
         from_stage=from_stage,
         through_stage=through_stage,
         include_sync=include_sync,
+        required_live=required_live,
         project_root=root,
     )
     total = len(steps)
@@ -228,9 +253,7 @@ def run_pipeline_gate(
         if on_step_start is not None:
             on_step_start(step, idx, total)
         step_start = time.perf_counter()
-        outcome = _run_in_process_check(step, root, config)
-        if outcome is None:
-            outcome = _run_shell_step(step, root, config)
+        outcome = _run_step(step, root, config)
         elapsed_ms = int((time.perf_counter() - step_start) * 1000)
         outcome = outcome.model_copy(update={"duration_ms": elapsed_ms})
         outcomes.append(outcome)
@@ -255,6 +278,8 @@ def run_pipeline_gate(
         from_stage=from_stage,
         through_stage=through_stage,
         steps=outcomes,
+        not_run=[step.name for step in steps[len(outcomes) :]],
+        required_live=list(required_live),
         failed_step=failed_step,
         duration_ms=total_ms,
     )

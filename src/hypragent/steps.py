@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -173,6 +174,7 @@ def pipeline_steps(
     through_stage: int = 1,
     include_sync: bool = False,
     project_root: Path | None = None,
+    required_live: Sequence[str] = (),
 ) -> list[GateStep]:
     """Compute ordered verification steps across Stages `from_stage..through_stage`."""
     if not (0 <= from_stage <= through_stage <= 4):
@@ -192,4 +194,25 @@ def pipeline_steps(
     for stage, name in enumerate(("verify", "live", "perf"), start=2):
         if from_stage <= stage <= through_stage:
             steps.append(GateStep(name, ("hypragent", name), stage=stage))
-    return _apply_skips(steps, config)
+    planned = _apply_skips(steps, config)
+    if required_live:
+        _check_required_live(planned, config, required_live)
+    return planned
+
+
+def _check_required_live(
+    steps: list[GateStep], config: HypragentConfig, names: Sequence[str]
+) -> None:
+    """Reject unsatisfiable requests before setup or any verification commands."""
+    live = next((step for step in steps if step.stage == 3), None)
+    if live is None:
+        raise ValueError("--require-live needs Stage 3. Use --full or include Stage 3.")
+    if live.skip_reason is not None:
+        raise ValueError(f"Cannot require live targets. {live.skip_reason}")
+    configured = [target.name for target in config.live.targets]
+    for name in names:
+        matches = configured.count(name)
+        if matches == 0:
+            raise ValueError(f"Required live target {name!r} is missing.")
+        if matches > 1:
+            raise ValueError(f"Live target {name!r} has {matches} definitions.")

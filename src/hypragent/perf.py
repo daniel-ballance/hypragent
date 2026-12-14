@@ -31,6 +31,8 @@ from hypragent.fs import (
     read_json_object,
 )
 
+NO_BUDGETS_SUMMARY = "No performance budgets configured under [tool.hypragent.perf]."
+
 
 class ImportTimingEntry(BaseModel):
     module: str
@@ -309,21 +311,25 @@ def _check_benchmark(
         )
 
 
+def has_bundle_budget(config: HypragentConfig) -> bool:
+    """Check whether the selected stack has a JS/CSS budget to measure."""
+    return has_typescript_stack(config.stacks) and (
+        config.perf.max_bundle_kb is not None
+        or config.perf.max_bundle_gzip_kb is not None
+    )
+
+
 def check_perf(
     project_root: Path, config: HypragentConfig, *, record_baseline: bool = False
 ) -> PerfReport:
     """Check configured performance budgets and optionally save benchmark medians."""
     root = resolve_project_root(project_root)
     perf = config.perf
-    bundle = has_typescript_stack(config.stacks) and (
-        perf.max_bundle_kb is not None or perf.max_bundle_gzip_kb is not None
-    )
+    bundle = has_bundle_budget(config)
     report = PerfReport(ok=True)
     if not (perf.import_budgets or perf.benchmarks or bundle):
         report.skipped = True
-        report.summary = (
-            "No performance budgets configured under [tool.hypragent.perf]."
-        )
+        report.summary = NO_BUDGETS_SUMMARY
         return report
 
     for rule in perf.import_budgets:

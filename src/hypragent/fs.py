@@ -13,6 +13,7 @@ def atomic_write_text(
     content: str,
     *,
     executable: bool = False,
+    private: bool = False,
 ) -> None:
     """Write UTF-8 text atomically via a sibling temporary file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -28,7 +29,9 @@ def atomic_write_text(
         ) as handle:
             temp_path = Path(handle.name)
             handle.write(content)
-        if executable:
+        if private:
+            temp_path.chmod(0o600)
+        elif executable:
             temp_path.chmod(0o755)
         elif path.exists():
             existing_mode = path.stat().st_mode & 0o777

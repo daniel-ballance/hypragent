@@ -262,17 +262,22 @@ def _check_durations(root: Path, limit_ms: int) -> list[Diagnostic]:
     return diagnostics
 
 
-def check_tests(
-    project_root: Path, config: HypragentConfig, *, check_durations: bool = False
-) -> CheckReport:
-    """Audit discovered tests, optionally measuring Python test call durations."""
-    root = resolve_project_root(project_root)
-    files = [
+def discover_test_files(root: Path, config: HypragentConfig) -> list[Path]:
+    """List the files eligible for the static test audit."""
+    return [
         path
         for path in discover_source_files(root, config, include_tests=True)
         if path.suffix in {".py", ".ts", ".tsx"}
         and is_test_file(path.relative_to(root))
     ]
+
+
+def check_tests(
+    project_root: Path, config: HypragentConfig, *, check_durations: bool = False
+) -> CheckReport:
+    """Audit discovered tests, optionally measuring Python test call durations."""
+    root = resolve_project_root(project_root)
+    files = discover_test_files(root, config)
     diagnostics: list[Diagnostic] = []
     roots = {Path(d).name for d in config.source_dirs if d != "."}
     if not roots:

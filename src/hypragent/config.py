@@ -66,6 +66,7 @@ __all__ = [
     "load_config",
     "parse_pyproject_config",
     "resolve_project_root",
+    "scan_project_files",
     "validate_repo_relative_path",
 ]
 
@@ -514,19 +515,24 @@ def is_test_file(path: Path) -> bool:
     )
 
 
-def _iter_dir_code_files(
-    root: Path, base: Path, suffixes: tuple[str, ...]
+def scan_project_files(
+    root: Path, base: Path, suffixes: tuple[str, ...], *, case_sensitive: bool = True
 ) -> list[Path]:
-    if not base.is_dir():
+    """Prune ignored trees before traversal and sort only matching files."""
+    if (
+        IGNORED_SCAN_DIRS.intersection(base.relative_to(root).parts)
+        or not base.is_dir()
+    ):
         return []
     found: list[Path] = []
-    for path in sorted(base.rglob("*")):
-        rel_parts = path.relative_to(root).parts
-        if any(part in IGNORED_SCAN_DIRS for part in rel_parts):
-            continue
-        if path.is_file() and path.suffix in suffixes:
-            found.append(path)
-    return found
+    for folder, directories, files in base.walk():
+        directories[:] = [d for d in directories if d not in IGNORED_SCAN_DIRS]
+        for name in files:
+            path = folder / name
+            suffix = path.suffix if case_sensitive else path.suffix.lower()
+            if suffix in suffixes and path.is_file():
+                found.append(path)
+    return sorted(found)
 
 
 def _auto_detect_scan_targets(
@@ -590,7 +596,7 @@ def discover_source_files(
     seen: set[Path] = set()
     files: list[Path] = []
     for directory in scan_dirs:
-        for path in _iter_dir_code_files(root, directory, _CODE_SUFFIXES):
+        for path in scan_project_files(root, directory, _CODE_SUFFIXES):
             if path not in seen:
                 seen.add(path)
                 files.append(path)

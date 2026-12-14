@@ -11,15 +11,16 @@ from pydantic import BaseModel, Field
 
 from hypragent.checker import run_checker_command, run_mutation_bite_check
 from hypragent.config import (
-    IGNORED_SCAN_DIRS,
     HypragentConfig,
     VerifyTarget,
     resolve_project_root,
+    scan_project_files,
     validate_repo_relative_path,
 )
 from hypragent.diagnostics import CheckReport, Diagnostic
 from hypragent.fs import atomic_write_text
 
+NO_TARGETS_SUMMARY = "No formal verification targets configured or discovered."
 _SPEC_SUFFIXES = (".tla", ".qnt", ".bend", ".lean")
 _HEADER_SCAN_LINES = 60
 _COVERS_RE = re.compile(r"Covers:\s*(.+)", re.IGNORECASE)
@@ -160,18 +161,13 @@ def discover_verify_targets(
     targets = list(config.verify.targets)
     seen_specs = {t.spec for t in targets}
     for rel_dir in config.verify.scan_dirs:
-        scan_dir = root / rel_dir
-        if not scan_dir.is_dir():
-            continue
-        for path in sorted(scan_dir.rglob("*")):
-            rel_parts = path.relative_to(root).parts
-            if any(part in IGNORED_SCAN_DIRS for part in rel_parts):
-                continue
-            if path.is_file() and path.suffix.lower() in _SPEC_SUFFIXES:
-                rel_spec = path.relative_to(root).as_posix()
-                if rel_spec not in seen_specs:
-                    seen_specs.add(rel_spec)
-                    targets.append(VerifyTarget(name=rel_spec, spec=rel_spec))
+        for path in scan_project_files(
+            root, root / rel_dir, _SPEC_SUFFIXES, case_sensitive=False
+        ):
+            rel_spec = path.relative_to(root).as_posix()
+            if rel_spec not in seen_specs:
+                seen_specs.add(rel_spec)
+                targets.append(VerifyTarget(name=rel_spec, spec=rel_spec))
     return targets
 
 
@@ -395,7 +391,7 @@ def check_verify(
             skipped=True,
             targets=[],
             diagnostics=[],
-            summary="No formal verification targets configured or discovered.",
+            summary=NO_TARGETS_SUMMARY,
         )
 
     diagnostics: list[Diagnostic] = []
