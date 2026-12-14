@@ -240,14 +240,14 @@ def gate_cmd(
     ] = "1",
     full: Annotated[
         bool,
-        typer.Option(
-            "--full",
-            help="Run the full Stage 0 -> 4 verification pipeline.",
-        ),
+        typer.Option("--full", help="Run all stages from 0 to 4."),
     ] = False,
     sync: Annotated[
         bool,
         typer.Option("--sync", help="Run `uv sync` / `pnpm install` before checks."),
+    ] = False,
+    frozen: Annotated[
+        bool, typer.Option("--frozen", help="Validate locks offline before setup.")
     ] = False,
     fail_fast: Annotated[
         bool,
@@ -298,6 +298,10 @@ def gate_cmd(
         start_stage, end_stage = _gate_range(from_stage, through, full)
         root = resolve_project_root(root)
         config = load_config(root)
+        if frozen:
+            if start_stage > 1:
+                raise ValueError("--frozen requires Stage 0 or 1.")
+            config.gate.frozen = True
         if plan:
             from hypragent.gate_plan import plan_gate
 

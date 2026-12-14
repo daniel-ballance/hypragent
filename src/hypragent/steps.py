@@ -9,6 +9,7 @@ from pathlib import Path
 
 from hypragent.config import HypragentConfig, has_typescript_stack
 from hypragent.hooks import is_inside_git_worktree
+from hypragent.locks import pnpm_root
 
 
 @dataclass(slots=True, frozen=True)
@@ -22,6 +23,7 @@ class GateStep:
     skip_reason: str | None = None
     setup: bool = False
     project_command: bool = False
+    lock_file: str | None = None
 
     def shell_command(self) -> str:
         """Render the command for Makefiles, CI workflows, and README snippets."""
@@ -177,6 +179,62 @@ def _apply_skips(steps: list[GateStep], config: HypragentConfig) -> list[GateSte
     ]
 
 
+def _lock_checks(
+    config: HypragentConfig, stage: int, project_root: Path | None
+) -> list[GateStep]:
+    checks = []
+    if "python" in config.stacks:
+        checks.append(
+            GateStep(
+                "uv lock --check",
+                ("uv", "lock", "--check", "--offline"),
+                stage=stage,
+                lock_file="uv.lock",
+            )
+        )
+    if has_typescript_stack(config.stacks):
+        root = project_root or Path(".")
+        folder = pnpm_root(root, config).relative_to(root)
+        checks.append(
+            GateStep(
+                "pnpm lock check",
+                (
+                    "pnpm",
+                    "install",
+                    "--offline",
+                    "--frozen-lockfile",
+                    "--lockfile-only",
+                    "--ignore-scripts",
+                    "--ignore-pnpmfile",
+                ),
+                cwd_rel=folder.as_posix(),
+                stage=stage,
+                lock_file="pnpm-lock.yaml",
+            )
+        )
+    if "rust-pyo3" in config.stacks:
+        checks.append(
+            GateStep(
+                "cargo lock check",
+                ("cargo", "tree", "--locked", "--offline", "--depth", "0"),
+                stage=stage,
+                lock_file="Cargo.lock",
+            )
+        )
+    return checks
+
+
+def _locked(step: GateStep) -> GateStep:
+    if step.project_command:
+        return step
+    exe, command, *args = step.argv
+    if exe == "uv" or (exe == "cargo" and command in {"clippy", "test"}):
+        return replace(step, argv=(exe, command, "--locked", *args))
+    if exe == "pnpm" and step.setup:
+        return replace(step, argv=(*step.argv, "--frozen-lockfile"))
+    return step
+
+
 def pipeline_steps(
     config: HypragentConfig,
     *,
@@ -207,6 +265,10 @@ def pipeline_steps(
     planned = _apply_skips(steps, config)
     if required_live:
         _check_required_live(planned, config, required_live)
+    if config.gate.frozen and from_stage <= 1:
+        return _lock_checks(config, from_stage, project_root) + [
+            _locked(step) for step in planned
+        ]
     return planned
 
 

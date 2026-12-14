@@ -90,6 +90,22 @@ before the fix. Run that example again after the change.
 | 3 | Configured live scenarios such as invoking the installed CLI. |
 | 4 | Configured import, bundle and benchmark budgets. |
 
+### Check lockfiles before setup
+
+Run `hypragent gate --frozen --full` to validate the selected stacks offline
+before a check or `--sync` can update the environment. Set `frozen = true`
+under `[tool.hypragent.gate]` for every gate starting at Stage 0 or 1.
+When launching via uv, use `uv run --locked hypragent gate --full --frozen`
+so the outer launcher also respects the lock.
+
+The default Stage 0 audit checks dependency names. Frozen mode also asks uv,
+pnpm and Cargo to validate resolution. It checks pnpm workspaces on temporary
+copies of manifests, locks and package manager configuration, with scripts
+and pnpmfile hooks disabled. Missing locks, unavailable offline dependencies
+or failed validation stop the run even with `--no-fail-fast`. Built-in sync
+and test commands use locked installs. Project scripts and custom commands
+remain under your control and can still edit files.
+
 ### Give an agent a verification workflow
 
 For a project created with `hypragent init my-cli --profile cli`, run these

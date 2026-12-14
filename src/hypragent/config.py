@@ -296,6 +296,7 @@ class GateConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     skip: list[str] = Field(default_factory=list)
+    frozen: bool = False
     commands: dict[str, list[str]] | None = Field(
         default=None,
         min_length=1,

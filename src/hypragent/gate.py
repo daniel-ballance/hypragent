@@ -17,6 +17,7 @@ from hypragent.fs import clean_subprocess_env
 from hypragent.hooks import check_hooks
 from hypragent.hygiene import check_hygiene
 from hypragent.live import run_live_validation
+from hypragent.locks import lock_check_directory
 from hypragent.perf import check_perf
 from hypragent.shims import check_shims
 from hypragent.steps import GateStep, pipeline_steps
@@ -180,15 +181,16 @@ def _run_shell_step(
     step: GateStep, project_root: Path, config: HypragentConfig
 ) -> StepOutcome:
     cwd = (project_root / step.cwd_rel).resolve()
-    proc = subprocess.run(
-        list(step.argv),
-        cwd=cwd,
-        env=clean_subprocess_env(),
-        text=True,
-        errors="replace",
-        capture_output=True,
-        check=False,
-    )
+    with lock_check_directory(cwd, step.lock_file) as workdir:
+        proc = subprocess.run(
+            list(step.argv),
+            cwd=workdir,
+            env=clean_subprocess_env(),
+            text=True,
+            errors="replace",
+            capture_output=True,
+            check=False,
+        )
     parts = [chunk.strip() for chunk in (proc.stdout, proc.stderr) if chunk.strip()]
     limit = config.tests.max_test_duration_ms
     diagnostics = (
@@ -262,7 +264,7 @@ def run_pipeline_gate(
         if not outcome.ok:
             if failed_step is None:
                 failed_step = step.name
-            if fail_fast:
+            if fail_fast or step.lock_file is not None:
                 break
 
     total_ms = int((time.perf_counter() - gate_start) * 1000)
