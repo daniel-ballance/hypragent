@@ -135,3 +135,89 @@ def test_python_shim_tags_must_be_comments(tmp_path: Path) -> None:
     )
     report = check_shims(tmp_path, HypragentConfig())
     assert [d.rule for d in report.diagnostics] == ["shims:untagged-setattr"]
+
+
+def test_literal_imports_across_packages_and_scripts(tmp_path: Path) -> None:
+    cfg = HypragentConfig.model_validate(
+        {
+            "stacks": ["typescript"],
+            "boundaries": {"forbid_imports": [{"from": ".", "forbid": ["react"]}]},
+        }
+    )
+    fixtures = {
+        "packages/core/src/widget.ts": (
+            'import type { Node as N } from "react";\n'
+            'export {\n thing as other\n} from "react/client";\n'
+            'import React = require("react");\n'
+            'const mod = await import(\n /* comment */ "react"\n);\n'
+            "const {a: b} = require(\x60react/foo\x60);\n"
+            'type Foo = import("react").Node;\n'
+        ),
+        "apps/a/src/view.tsx": (
+            'const view = <h1>require("react")</h1>;\n'
+            'const lazy = () => import("react");'
+        ),
+        "src/c.svelte": (
+            '<!-- <script>require("react")</script> -->\n'
+            '<p>import "react"</p>\n<script lang="ts">\n'
+            'import React from "react";\n</script>'
+        ),
+        "packages/adapter/index.cts": 'require("react")',
+        "tools.mts": 'import "react"',
+    }
+    for name, code in fixtures.items():
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(code)
+    report = check_hygiene(tmp_path, cfg)
+    assert sorted((str(d.path), d.line or 0) for d in report.diagnostics) == [
+        ("apps/a/src/view.tsx", 2),
+        ("packages/adapter/index.cts", 1),
+        *(("packages/core/src/widget.ts", i) for i in [1, 2, 5, 6, 9, 10]),
+        ("src/c.svelte", 4),
+        ("tools.mts", 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '/* require("react") */ // import("react")',
+        'const sample = \'require("react")\'; const re = /import("react")/;',
+        'const note = `example: import("react")`;',
+        'import("react-dom"); require("react.testkit");',
+        'obj.require("react"); require.resolve("react"); obj.import("react");',
+        'import(`react/${name}`); require("react" + name);',
+        'function fn(require: Loader) { require("react"); }',
+        'const fn = require => require("react");',
+        'function require(name: string) {} require("react");',
+        'import { load as require } from "local"; require("react");',
+        'const require = custom; require("react");',
+    ],
+)
+def test_import_lookalikes_are_allowed(tmp_path: Path, source: str) -> None:
+    (tmp_path / "mod.ts").write_text(source)
+    config = HypragentConfig.model_validate(
+        {
+            "stacks": ["typescript"],
+            "boundaries": {"forbid_imports": [{"from": ".", "forbid": ["react"]}]},
+        }
+    )
+    assert check_hygiene(tmp_path, config).ok
+
+
+def test_require_shadowing_is_local_and_cross_test_matches_suffixes(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "example.test.ts").write_text(
+        'function local(require: Loader) { require("./one.spec.ts"); }\n'
+        'require("./two.test.js");\n'
+        'import("./other.spec");\n'
+        'import("./helper.testing");\n'
+        'import("./format.specification");\n'
+    )
+    report = check_hygiene(tmp_path, HypragentConfig(stacks=["typescript"]))
+    assert [(d.rule, d.line) for d in report.diagnostics] == [
+        ("hygiene:cross-test-import", 2),
+        ("hygiene:cross-test-import", 3),
+    ]

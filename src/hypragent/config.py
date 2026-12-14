@@ -93,7 +93,7 @@ IGNORED_SCAN_DIRS = frozenset(
         ".hypragent",
     }
 )
-_CODE_SUFFIXES = (".py", ".ts", ".tsx", ".svelte")
+_CODE_SUFFIXES = (".py", ".ts", ".tsx", ".mts", ".cts", ".svelte")
 
 
 def has_typescript_stack(stacks: Sequence[Stack]) -> bool:
@@ -572,22 +572,17 @@ def _auto_detect_scan_targets(
             )
     if has_typescript_stack(config.stacks):
         ts_base = root if config.web_dir == "." else root / config.web_dir
-        if (ts_base / "src").is_dir():
-            scan_dirs.append(ts_base / "src")
-        else:
-            ts_dirs = [
-                ts_base / name
-                for name in ("lib", "app", "packages")
-                if (ts_base / name).is_dir()
-            ]
-            if ts_dirs:
-                scan_dirs.extend(ts_dirs)
-            elif ts_base.is_dir():
-                extra_files.extend(
-                    p
-                    for p in sorted(ts_base.iterdir())
-                    if p.is_file() and p.suffix in (".ts", ".tsx", ".svelte")
-                )
+        scan_dirs.extend(
+            ts_base / name
+            for name in ("src", "lib", "app", "packages", "apps")
+            if (ts_base / name).is_dir()
+        )
+        if ts_base.is_dir():
+            extra_files.extend(
+                p
+                for p in sorted(ts_base.iterdir())
+                if p.is_file() and p.suffix in _CODE_SUFFIXES and p.suffix != ".py"
+            )
         if include_tests and (ts_base / "tests").is_dir():
             scan_dirs.append(ts_base / "tests")
     return scan_dirs, extra_files

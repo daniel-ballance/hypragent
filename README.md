@@ -209,6 +209,20 @@ evidence and can change during another run. Use a distinct `--report` path
 per gate. Archive or remove old run directories according to your retention
 policy. Logs can contain sensitive output.
 
+### Enforce TypeScript boundaries
+
+For example, set `forbid_imports = [{ from = "packages/core", forbid = ["react"] }]`
+under `[tool.hypragent.boundaries]`. The rule covers `react` and `react/...`
+subpaths. Packages such as `react-dom` and `react.tools` remain independent.
+Hypragent parses TypeScript, TSX and Svelte script blocks with Tree-sitter.
+It checks imports, type imports, re-exports, literal `import()` and direct
+`require()` calls. Use `source_dirs` for custom workspace layouts.
+
+These checks use the written module name. They do not resolve tsconfig
+aliases, computed paths, escaped names or indirect loaders. Direct local
+bindings of `require` are recognized in common cases. Use the TypeScript
+compiler for full syntax and symbol checking.
+
 ### Review exceptions
 
 - Function size and nesting limits apply to Python. Test source reads and

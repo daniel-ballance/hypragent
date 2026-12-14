@@ -7,13 +7,6 @@ from pathlib import Path
 from hypragent.config import HypragentConfig
 from hypragent.diagnostics import Diagnostic
 
-# Consume comments and string literals before looking for import declarations.
-_TS_IMPORT = re.compile(
-    r"""//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`"""
-    r"""|\b(?:import|export)\s*(?:[\w$*,\s{}]+?\bfrom\s*)?"""
-    r"""['"](?P<module>[^'"\n]+)['"]"""
-)
-
 
 def _matches(path: str, source: str) -> bool:
     return source == "." or path == source or path.startswith(f"{source}/")
@@ -25,6 +18,8 @@ def _check_boundary(
     targets: list[str],
     config: HypragentConfig,
     diagnostics: list[Diagnostic],
+    *,
+    typescript: bool = False,
 ) -> None:
     for rule in config.boundaries.forbid_imports:
         if not _matches(path, rule.source) or any(
@@ -33,7 +28,11 @@ def _check_boundary(
             continue
         for banned in rule.forbid:
             for target in targets:
-                if target == banned or target.startswith((f"{banned}.", f"{banned}/")):
+                if (
+                    target == banned
+                    or target.startswith(f"{banned}/")
+                    or (not typescript and target.startswith(f"{banned}."))
+                ):
                     diagnostics.append(
                         Diagnostic(
                             rule="hygiene:forbid-import",
@@ -112,19 +111,18 @@ def check_ts_imports(
     config: HypragentConfig,
     diagnostics: list[Diagnostic],
 ) -> None:
-    """Check static TypeScript imports and re-exports, including multiline forms."""
-    line = 1
-    offset = 0
-    for match in _TS_IMPORT.finditer(text):
-        spec = match["module"]
-        if spec is None:
-            continue
-        line += text.count("\n", offset, match.start())
-        offset = match.start()
+    """Check literal imports, re-exports and direct require calls."""
+    if not config.boundaries.forbid_imports and not (
+        is_test and config.boundaries.forbid_cross_test_imports
+    ):
+        return
+    from hypragent.typescript_imports import literal_imports
+
+    for line, spec in literal_imports(rel_path, text):
         if (
             is_test
             and config.boundaries.forbid_cross_test_imports
-            and (".test" in spec or ".spec" in spec)
+            and re.search(r"\.(?:test|spec)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$", spec)
         ):
             diagnostics.append(
                 Diagnostic(
@@ -134,4 +132,4 @@ def check_ts_imports(
                     message=f"Cross-test import `{spec}` is forbidden.",
                 )
             )
-        _check_boundary(rel_path, line, [spec], config, diagnostics)
+        _check_boundary(rel_path, line, [spec], config, diagnostics, typescript=True)
