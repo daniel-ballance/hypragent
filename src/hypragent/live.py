@@ -14,8 +14,9 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Never
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
@@ -99,13 +100,72 @@ def _as_text(value: str | bytes | None) -> str:
 
 def _log_names(targets: list[LiveSmokeTarget]) -> dict[int, str]:
     """Map each target index to a filesystem-safe, collision-free log stem."""
-    seen: dict[str, int] = {}
+    used: set[str] = set()
     names: dict[int, str] = {}
     for idx, target in enumerate(targets):
         base = re.sub(r"[^A-Za-z0-9._-]+", "-", target.name).strip("-.") or "target"
-        seen[base] = seen.get(base, 0) + 1
-        names[idx] = base if seen[base] == 1 else f"{base}-{seen[base]}"
+        stem = base
+        suffix = 1
+        while stem.casefold() in used:
+            suffix += 1
+            stem = f"{base}-{suffix}"
+        used.add(stem.casefold())
+        names[idx] = stem
     return names
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate object key")
+    return obj
+
+
+def _reject_constant(value: str) -> Never:
+    raise ValueError(f"Invalid JSON number {value}")
+
+
+def _json_difference(expected: object, actual: object, path: str = "") -> str | None:
+    """Return the first mismatch as a JSON Pointer, keeping response data in the log."""
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        for key, value in expected.items():
+            child = path + "/" + key.replace("~", "~0").replace("/", "~1")
+            if key not in actual:
+                return f"Missing field at {child}."
+            difference = _json_difference(value, actual[key], child)
+            if difference is not None:
+                return difference
+        return None
+    if isinstance(expected, list) and isinstance(actual, list):
+        if len(expected) != len(actual):
+            return f"Expected {len(expected)} items at {path}, got {len(actual)}."
+        for i, item in enumerate(expected):
+            difference = _json_difference(item, actual[i], f"{path}/{i}")
+            if difference is not None:
+                return difference
+        return None
+    # JSON booleans must never compare equal to the numbers zero and one.
+    if isinstance(expected, float):
+        expected = Decimal(str(expected))
+    if isinstance(expected, bool) == isinstance(actual, bool) and expected == actual:
+        return None
+    return f"Unexpected value at {path or 'document root'}."
+
+
+def _check_json(label: str, raw: bytes, expected: object) -> _Failure | None:
+    try:
+        actual = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_constant,
+            parse_float=Decimal,
+        )
+        difference = _json_difference(expected, actual)
+    except (ValueError, RecursionError, InvalidOperation) as exc:
+        return _Failure("live:invalid-json", f"Invalid JSON in {label}: {exc}")
+    if difference is not None:
+        return _Failure("live:json-mismatch", f"JSON in {label}: {difference}")
+    return None
 
 
 def _check_output(
@@ -139,6 +199,10 @@ def _check_output(
 
 def _check_stdout(target: LiveSmokeTarget, raw: bytes) -> _Failure | None:
     label = "response body" if target.kind in {"api", "web"} else "stdout"
+    if target.expect_json_contains is not None:
+        failure = _check_json(label, raw, target.expect_json_contains)
+        if failure is not None or not target.forbid_stdout:
+            return failure
     return _check_output(
         label,
         raw,
@@ -351,7 +415,9 @@ def _probe_server(
             f"Expected HTTP {target.expect_status} from {url}, got {status}.",
         )
     elif len(body) > _MAX_BODY_BYTES and (
-        target.expect_stdout_exact is not None or target.forbid_stdout
+        target.expect_stdout_exact is not None
+        or target.expect_json_contains is not None
+        or target.forbid_stdout
     ):
         failure = _Failure(
             "live:body-too-large", "Cannot check a truncated response body."

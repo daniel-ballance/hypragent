@@ -250,7 +250,7 @@ def _seed_ts_starter_stages(
                         ],
                         "ready_url": "http://127.0.0.1:{port}/health",
                         "expect_status": 200,
-                        "expect_stdout": '"status":"ok"',
+                        "expect_stdout_exact": '{"status":"ok"}',
                         "tier": "tier2",
                     }
                 ]

@@ -286,7 +286,9 @@ def test_greenfield_pure_typescript_cli_and_api_profiles(tmp_path: Path) -> None
     api_pkg = json.loads((api_dir / "package.json").read_text(encoding="utf-8"))
     assert "hono" in api_pkg["dependencies"]
     assert "@hono/node-server" in api_pkg["dependencies"]
-    assert api_pkg["hypragent"]["live"]["targets"][0]["name"] == "api-health"
+    live = api_pkg["hypragent"]["live"]["targets"][0]
+    assert live["name"] == "api-health"
+    assert live["expect_stdout_exact"] == '{"status":"ok"}'
     assert api_pkg["hypragent"]["boundaries"]["forbid_imports"][0]["from"] == (
         "src/api.ts"
     )

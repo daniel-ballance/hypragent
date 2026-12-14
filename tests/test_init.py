@@ -283,7 +283,9 @@ def test_greenfield_api_with_db_seeds_api_and_sqlmodel(tmp_path: Path) -> None:
     rendered_api = render_api_module("cozy-api")
     assert "from pydantic import BaseModel" in rendered_api
     assert "class HealthResponse(BaseModel):" in rendered_api
-    assert parsed["tool"]["hypragent"]["live"]["targets"][0]["name"] == "api-health"
+    live = parsed["tool"]["hypragent"]["live"]["targets"][0]
+    assert live["name"] == "api-health"
+    assert live["expect_stdout_exact"] == '{"status":"ok"}'
     assert parsed["tool"]["hypragent"]["perf"]["import_budgets"][0]["forbid"] == [
         "fastapi",
         "uvicorn",

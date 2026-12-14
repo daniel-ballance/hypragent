@@ -9,6 +9,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     StrictInt,
     field_validator,
     model_validator,
@@ -121,7 +122,7 @@ class VerifyConfig(BaseModel):
 class LiveSmokeTarget(BaseModel):
     """One deterministic Stage 3 live smoke check under `[tool.hypragent.live]`."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     name: str
     kind: LiveTargetKind = "command"
@@ -135,6 +136,15 @@ class LiveSmokeTarget(BaseModel):
     expect_exit_code: StrictInt = Field(default=0, ge=0, le=255)
     expect_stdout: str | None = None
     expect_stdout_exact: str | None = None
+    expect_json_contains: dict[str, JsonValue] | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Require these fields in a single UTF-8 JSON object on stdout or in "
+            "the HTTP body. Extra object keys are allowed. Array order and length "
+            "must match."
+        ),
+    )
     expect_stderr: str | None = None
     expect_stderr_exact: str | None = None
     forbid_stdout: list[str] = Field(default_factory=list)
@@ -175,8 +185,15 @@ class LiveSmokeTarget(BaseModel):
         for key, value in self.env.items():
             if not key or "=" in key or "\x00" in key or "\x00" in value:
                 raise ValueError("Invalid live environment name or value.")
-        if self.expect_stdout is not None and self.expect_stdout_exact is not None:
-            raise ValueError("Choose either expect_stdout or expect_stdout_exact.")
+        modes = (
+            self.expect_stdout,
+            self.expect_stdout_exact,
+            self.expect_json_contains,
+        )
+        if sum(value is not None for value in modes) > 1:
+            raise ValueError(
+                "Choose expect_stdout, expect_stdout_exact or expect_json_contains."
+            )
         if self.expect_stderr is not None and self.expect_stderr_exact is not None:
             raise ValueError("Choose either expect_stderr or expect_stderr_exact.")
         if "" in self.forbid_stdout or "" in self.forbid_stderr:

@@ -151,7 +151,7 @@ name = "missing-project"
 kind = "cli"
 command = ["uv", "run", "hypragent", "live", "{artifacts_dir}/missing", "--json"]
 expect_exit_code = 2
-expect_stdout = '"ok": false'
+expect_json_contains = { ok = false }
 forbid_stderr = ["Traceback"]
 
 [tool.hypragent.perf]

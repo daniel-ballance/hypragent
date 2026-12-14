@@ -438,7 +438,7 @@ def _seed_starter_live_and_perf(
             ]
             target["ready_url"] = "http://127.0.0.1:{port}/health"
             target["expect_status"] = 200
-            target["expect_stdout"] = '"status":"ok"'
+            target["expect_stdout_exact"] = '{"status":"ok"}'
         target["tier"] = "tier2"
         live_aot.append(target)
         live_tbl["targets"] = live_aot

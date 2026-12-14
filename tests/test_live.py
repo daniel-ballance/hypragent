@@ -244,6 +244,8 @@ def test_log_artifacts_stay_inside_artifacts_dir_and_never_collide(
                 LiveSmokeTarget(name="../../escape me", command=_py("print('a')")),
                 LiveSmokeTarget(name="dup", command=_py("print('first')")),
                 LiveSmokeTarget(name="dup", command=_py("print('second')")),
+                LiveSmokeTarget(name="dup-2", command=_py("print('third')")),
+                LiveSmokeTarget(name="DUP!", command=_py("print('fourth')")),
             ],
         )
     )
@@ -252,15 +254,23 @@ def test_log_artifacts_stay_inside_artifacts_dir_and_never_collide(
         "out/live/escape-me.log",
         "out/live/dup.log",
         "out/live/dup-2.log",
+        "out/live/dup-2-2.log",
+        "out/live/DUP-3.log",
     ]
     assert "first" in (project / "out/live/dup.log").read_text(encoding="utf-8")
     assert "second" in (project / "out/live/dup-2.log").read_text(encoding="utf-8")
     assert sorted(p.name for p in (project / "out" / "live").iterdir()) == [
+        "DUP-3.log",
+        "dup-2-2.log",
         "dup-2.log",
         "dup.log",
         "escape-me.log",
         "report.json",
     ]
+    focused = run_live_validation(project, config, target_filter="dup-2")
+    assert focused.targets[0].artifact_path == "out/live/dup-2-2.log"
+    assert "third" in (project / "out/live/dup-2-2.log").read_text()
+    assert "second" in (project / "out/live/dup-2.log").read_text()
 
 
 def test_uncovered_layers_are_reported_and_deduplicated(project: Path) -> None:
@@ -558,6 +568,10 @@ def test_http_exact_body_and_forbidden_text(project: Path) -> None:
         {"expect_stderr": "x", "expect_stderr_exact": ""},
         {"expect_stdout": "x", "expect_stdout_exact": "y"},
         {"forbid_stdout": [""]},
+        {"expect_json_contains": {"ok": True}, "expect_stdout": "ok"},
+        {"expect_json_contains": {"ok": True}, "expect_stdout_exact": ""},
+        {"expect_json_contains": {}},
+        {"expect_json_contains": {"values": [float("nan")]}},
     ],
 )
 def test_invalid_expectations(fields: dict[str, object]) -> None:
@@ -579,3 +593,87 @@ def test_server_rejects_command_only_expectations() -> None:
         _api_target(expect_exit_code=1)
     with pytest.raises(ValueError):
         _api_target(expect_stderr_exact="")
+
+
+def test_json_response_is_checked_by_key_and_type(project: Path) -> None:
+    target = _api_target(method="POST", request_json={"entries": []})
+    target.expect_json_contains = {"count": 0}
+    assert run_live_validation(project, _live_config(target)).ok
+    target.expect_json_contains = {"count": False}
+    report = run_live_validation(project, _live_config(target))
+    assert not report.ok
+    assert report.diagnostics[0].rule == "live:json-mismatch"
+    assert "/count" in report.targets[0].detail
+    _assert_server_stopped(project, report)
+    huge = _api_target(
+        ready_url="http://127.0.0.1:{port}/huge", expect_json_contains={"ok": True}
+    )
+    report = run_live_validation(project, _live_config(huge))
+    assert report.diagnostics[0].rule == "live:body-too-large"
+
+
+def test_cli_checks_one_json_document_on_expected_error(project: Path) -> None:
+    payload = {"extra": 1, "ok": False, "items": [{"code": "é", "id": 7}, None]}
+    target = {
+        "name": "error",
+        "command": _py(
+            "import sys; print(sys.argv[1]); sys.exit(2)", json.dumps(payload)
+        ),
+        "expect_exit_code": 2,
+        "expect_json_contains": {"items": [{"code": "é"}, None], "ok": False},
+    }
+    (project / "pyproject.toml").unlink()
+    (project / "package.json").write_text(
+        json.dumps({"hypragent": {"live": {"targets": [target]}}})
+    )
+    res = runner.invoke(local_app, ["live", str(project), "--json"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout)["targets"][0]["ok"]
+
+
+@pytest.mark.parametrize(
+    ("body", "path"),
+    [
+        ('{"old":{"status":"ok"},"status":"failed"}', "/status"),
+        ('{"old":{"status":"ok"}}', "/status"),
+        ('{"status":"ok","a/b":[1]}', "/a~1b"),
+        ('{"status":"ok","a/b":[true,2]}', "/a~1b/0"),
+        ('{"status":"ok","a/b":[2,1]}', "/a~1b/0"),
+        ('{"status":"ok","a/b":[1,2.00000000000000001]}', "/a~1b/1"),
+    ],
+)
+def test_json_mismatch_identifies_first_difference(
+    project: Path, body: str, path: str
+) -> None:
+    target = LiveSmokeTarget(
+        name="health",
+        command=_py("import sys; print(sys.argv[1])", body),
+        expect_json_contains={"status": "ok", "a/b": [1, 2]},
+    )
+    report = run_live_validation(project, _live_config(target))
+    assert not report.ok
+    assert report.diagnostics[0].rule == "live:json-mismatch"
+    assert path in report.targets[0].detail
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'log\n{"ok":true}',
+        b'{"ok":true} {}',
+        b'{"ok":true,"ok":false}',
+        b'{"ok":true,"items":[{"n":1,"n":2}]}',
+        b'{"ok":true,"n":NaN}',
+        b'{"ok":true,"n":Infinity}',
+        b'{"ok":true,"n":"\xff"}',
+    ],
+)
+def test_invalid_json_never_passes_a_matching_field(project: Path, body: bytes) -> None:
+    target = LiveSmokeTarget(
+        name="bad-json",
+        command=_py(f"import sys; sys.stdout.buffer.write({body!r})"),
+        expect_json_contains={"ok": True},
+    )
+    report = run_live_validation(project, _live_config(target))
+    assert not report.ok
+    assert report.diagnostics[0].rule == "live:invalid-json"

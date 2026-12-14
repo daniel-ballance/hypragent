@@ -32,7 +32,7 @@ def _installer_revision() -> str:
     if re.fullmatch("[0-9a-f]{40}", revision):
         return revision
     # Source archives and wheels may lack VCS provenance. Use a published commit.
-    return "b0651c2679c95106b7469c5280faf5305037dba8"
+    return "8b776a3398f90645831669facc459b8f00d88d85"
 
 
 def _render_install_hypragent_step() -> str:
