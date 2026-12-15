@@ -36,11 +36,37 @@ uv run heval plan results/history-01 --suite history
 uv run heval dispatch results/history-01 > results/history-01/jobs.jsonl
 ```
 
-Calibration checks that the old code passes the public regressions and core
-API check, fails a hidden assertion and fails the live example. Each fix
-must pass all four checks. Planning reuses the model settings, seed, time
-limit and repetition count in [pilot.toml](pilot.toml). At the defaults
-this produces 60 pairs and 120 assignments. These commands launch no models.
+### Calibrate with incomplete solutions
+
+`heval calibrate` tests three kinds of implementation in disposable workspaces.
+All must pass the public regressions and run without the specified adapter.
+The original example and the independent checks answer different questions.
+
+| Implementation | Published example | Hidden behavior |
+| --- | --- | --- |
+| Original bug | Fails | Assertion fails |
+| Partial fix | Passes | Assertion fails |
+| Reference fix | Passes | Passes |
+
+The [11 partial fixes](src/hypragent_evals/partial_fixes.py) each change one
+decision in a fresh reference copy. Every task has at least one. For example,
+the [billing calculation](../docs/practices/testing.md) can give the right
+total even when it loses the cached count. A second billing variation accepts
+arrays. A stale edit, timeout, compiler error or missing assertion stops
+calibration. These controls are for the authors of the benchmark. Workers
+receive the same public examples as before.
+
+This checks whether grading can distinguish the selected errors. It does
+not estimate how often agents make them or whether showing a stronger
+example would help. Preserve the [published results](reports/history-05892f3/README.md).
+Use the original checkout and prepared tool to reproduce an archived run.
+The harness fingerprint changes when calibration code changes.
+
+### Plan a new run
+
+Planning reuses the model settings, seed, time limit and repetition count in
+[pilot.toml](pilot.toml). At the defaults this produces 60 pairs and 120
+assignments. The commands above launch no models.
 
 - Both groups see the same prompt, sources, public checks, `make example`
   and expected output. Launcher `--check` runs `make check` for both groups.

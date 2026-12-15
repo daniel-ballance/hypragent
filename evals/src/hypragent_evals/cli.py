@@ -52,7 +52,8 @@ def main():
         "prepare", help="Cache dependencies and install the selected checkout"
     ).add_argument("source", type=Path)
     sub.add_parser(
-        "calibrate", help="Check every historical baseline and reference solution"
+        "calibrate",
+        help="Check original, partial and reference solutions for each historical task",
     )
     plan = sub.add_parser("plan", help="Write a new seeded assignment schedule")
     plan.add_argument("root", type=Path)
