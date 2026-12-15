@@ -9,7 +9,9 @@ import time
 import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
 
+from .partial_fixes import PARTIAL_FIXES, PartialFix
 from .sandbox import LOCAL, ROOT, sandbox_command, shell
 
 CASES = ROOT / "history"
@@ -164,31 +166,71 @@ def assess(source, task):
     )
 
 
+def hidden_assertion_failed(output: str) -> bool:
+    """Recognize a failed assertion in a hidden driver, never a setup failure."""
+    # The driver can also be the caller of an assertion inside the solution.
+    # Check the innermost frame, which appears last in Python and first in Node.
+    if 'File "/work/hidden.py"' in output:
+        last_frame = output.rpartition('  File "')[2]
+        return last_frame.startswith('/work/hidden.py",') and any(
+            line == "AssertionError" or line.startswith("AssertionError:")
+            for line in last_frame.splitlines()
+        )
+    if "AssertionError [ERR_ASSERTION]" in output:
+        frame = next(
+            (
+                line
+                for line in output.splitlines()
+                if "file:///work/" in line and line.lstrip().startswith("at ")
+            ),
+            "",
+        )
+        return "file:///work/hidden.ts:" in frame
+    return "panicked at hidden.rs:" in output and (
+        "assertion failed:" in output or "assertion `left == right` failed" in output
+    )
+
+
+def calibrate_variant(
+    task: str, variant: Literal["original", "reference"] | PartialFix
+):
+    """Only the reference passes grading. Both reference and partial pass the example."""
+    label = variant.mistake if isinstance(variant, PartialFix) else variant
+    expect_example = variant != "original"
+    with TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        ws = provision(folder, task, True, fixed=variant != "original")
+        if isinstance(variant, PartialFix):
+            variant.apply(ws)
+        result = assess(ws, task)
+        for kind in ("regression", "architecture"):
+            if not result[kind]["ok"]:
+                raise ValueError(f"{task} ({label}) {kind}: {result[kind]}")
+        acceptance = result["acceptance"]
+        if acceptance["ok"] != (variant == "reference"):
+            raise ValueError(f"{task} ({label}) unexpected acceptance: {acceptance}")
+        if not acceptance["ok"] and not hidden_assertion_failed(acceptance["output"]):
+            raise ValueError(
+                f"{task} ({label}) no hidden assertion failed: {acceptance}"
+            )
+        run = run_checks(folder, task, True)
+        expected = "PASS" if expect_example else "FAIL"
+        if (
+            (run.returncode == 0) != expect_example
+            or f"{expected} example via hypragent live" not in run.stdout
+        ):
+            raise ValueError(f"{task} ({label}) live: {run.stdout}")
+
+
 def calibrate():
-    """Require working controls and actual behavioral failures before dispatch."""
+    """Check published examples and independent grading before dispatch."""
     for task, spec in TASKS.items():
-        with TemporaryDirectory() as tmp:
-            for fixed in (False, True):
-                folder = Path(tmp) / str(fixed)
-                folder.mkdir()
-                ws = provision(folder, task, True, fixed=fixed)
-                result = assess(ws, task)
-                for kind in ("regression", "acceptance", "architecture"):
-                    outcome = result[kind]
-                    if outcome["ok"] != (fixed or kind != "acceptance"):
-                        raise ValueError(f"{task} fixed={fixed} {kind}: {outcome}")
-                if not fixed and not any(
-                    marker in result["acceptance"]["output"]
-                    for marker in (
-                        "AssertionError",
-                        "assertion failed",
-                        "assertion `left",
-                    )
-                ):
-                    raise ValueError(f"{task} failed before an assertion: {result}")
-                result = run_checks(folder, task, True)
-                if (result.returncode == 0) != fixed or (
-                    not fixed and "FAIL example" not in result.stdout
-                ):
-                    raise ValueError(f"{task} fixed={fixed} live: {result.stdout}")
-        print(f"PASS {task} ({spec['runtime']})", flush=True)
+        calibrate_variant(task, "original")
+        calibrate_variant(task, "reference")
+        print(f"PASS {task} ({spec['runtime']}) original and reference", flush=True)
+        for partial in PARTIAL_FIXES[task]:
+            calibrate_variant(task, partial)
+            print(
+                f"  Example passed, hidden check rejected: {partial.mistake}",
+                flush=True,
+            )

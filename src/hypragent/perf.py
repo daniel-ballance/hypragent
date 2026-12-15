@@ -30,6 +30,7 @@ from hypragent.fs import (
     format_json,
     read_json_object,
 )
+from hypragent.process import run_bytes, run_text
 
 NO_BUDGETS_SUMMARY = "No performance budgets configured under [tool.hypragent.perf]."
 
@@ -96,7 +97,7 @@ else:
 
 
 def _import_probe(
-    root: Path, script: str, args: list[str]
+    root: Path, script: str, args: list[str], timeout: int = 30
 ) -> subprocess.CompletedProcess[str]:
     local = root / ".venv" / "bin" / "python"
     python = (
@@ -109,13 +110,11 @@ def _import_probe(
         if env.get("PYTHONPATH", ""):
             paths.append(env["PYTHONPATH"])
         env["PYTHONPATH"] = os.pathsep.join(paths)
-    return subprocess.run(
+    return run_text(
         [python, "-X", "importtime", "-c", script, *args],
         cwd=root,
         env=env,
-        text=True,
-        capture_output=True,
-        check=False,
+        timeout=timeout,
     )
 
 
@@ -160,8 +159,8 @@ def _check_import(root: Path, rule: ImportBudgetRule, report: PerfReport) -> Non
     )
     report.import_budgets.append(outcome)
     try:
-        run = _import_probe(root, script, [target, *args])
-    except OSError as exc:
+        run = _import_probe(root, script, [target, *args], rule.timeout_seconds)
+    except (OSError, ValueError) as exc:
         error = str(exc)
     else:
         _, marker, modules = run.stdout.rpartition(_MODULE_MARKER)
@@ -238,12 +237,11 @@ def _measure(root: Path, bench: PerfBenchmark) -> float:
     env = clean_subprocess_env()
     for i in range(bench.warmup + bench.runs):
         start = time.perf_counter()
-        run = subprocess.run(
+        run = run_bytes(
             bench.command,
             cwd=root / bench.cwd,
             env=env,
-            capture_output=True,
-            check=False,
+            timeout=bench.timeout_seconds,
         )
         elapsed_ms = (time.perf_counter() - start) * 1000
         if run.returncode:

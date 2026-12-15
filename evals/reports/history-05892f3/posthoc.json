@@ -1,0 +1,170 @@
+[
+  {
+    "id": "02",
+    "task": "cleanup",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "09",
+    "task": "cleanup",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "19",
+    "task": "usage",
+    "original": true,
+    "extended": false,
+    "accepted": false
+  },
+  {
+    "id": "23",
+    "task": "usage",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "25",
+    "task": "usage",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "27",
+    "task": "usage",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "29",
+    "task": "cleanup",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "32",
+    "task": "usage",
+    "original": true,
+    "extended": false,
+    "accepted": false
+  },
+  {
+    "id": "36",
+    "task": "usage",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "40",
+    "task": "usage",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "47",
+    "task": "usage",
+    "original": true,
+    "extended": false,
+    "accepted": false
+  },
+  {
+    "id": "48",
+    "task": "usage",
+    "original": true,
+    "extended": false,
+    "accepted": false
+  },
+  {
+    "id": "53",
+    "task": "cleanup",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "56",
+    "task": "cleanup",
+    "original": true,
+    "extended": false,
+    "accepted": false
+  },
+  {
+    "id": "63",
+    "task": "cleanup",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "72",
+    "task": "cleanup",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "74",
+    "task": "usage",
+    "original": true,
+    "extended": false,
+    "accepted": false
+  },
+  {
+    "id": "77",
+    "task": "cleanup",
+    "original": true,
+    "extended": false,
+    "accepted": false
+  },
+  {
+    "id": "85",
+    "task": "cleanup",
+    "original": true,
+    "extended": false,
+    "accepted": false
+  },
+  {
+    "id": "100",
+    "task": "usage",
+    "original": true,
+    "extended": false,
+    "accepted": false
+  },
+  {
+    "id": "103",
+    "task": "usage",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "105",
+    "task": "cleanup",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  },
+  {
+    "id": "110",
+    "task": "cleanup",
+    "original": true,
+    "extended": false,
+    "accepted": true
+  },
+  {
+    "id": "112",
+    "task": "cleanup",
+    "original": true,
+    "extended": true,
+    "accepted": true
+  }
+]

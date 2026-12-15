@@ -100,9 +100,15 @@ def _api_target(**overrides: object) -> LiveSmokeTarget:
     return LiveSmokeTarget.model_validate({**fields, **overrides})
 
 
+def _run_dir(project: Path, report: LiveReport) -> Path:
+    directory = (project / report.artifacts[-1]).parent
+    assert directory.name.startswith("run-")
+    return directory
+
+
 def _assert_server_stopped(project: Path, report: LiveReport) -> None:
     """The run-owned server process is reaped and its ephemeral port is closed."""
-    pid = int((project / ".hypragent/live/server.pid").read_text(encoding="utf-8"))
+    pid = int((_run_dir(project, report) / "server.pid").read_text(encoding="utf-8"))
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
     port = int(shlex.split(report.targets[0].command)[-2])
@@ -153,16 +159,20 @@ def test_cli_target_passes_and_writes_log_and_report_artifacts(project: Path) ->
     assert outcome.uncovered_layers == []
     assert report.uncovered_layers == []
 
-    artifacts = project / ".hypragent" / "live"
+    artifacts = _run_dir(project, report)
     assert (artifacts / "evidence.txt").read_text(encoding="utf-8") == "seen"
-    assert outcome.artifact_path == ".hypragent/live/hello.log"
+    assert artifacts.parent == project / ".hypragent/live"
+    assert (
+        outcome.artifact_path
+        == (artifacts.relative_to(project) / "hello.log").as_posix()
+    )
     log = (artifacts / "hello.log").read_text(encoding="utf-8")
     assert "hello live" in log
     assert "warned" in log
     assert "exit code: 0" in log
-    assert report.artifacts == [
-        ".hypragent/live/hello.log",
-        ".hypragent/live/report.json",
+    assert [project / path for path in report.artifacts] == [
+        artifacts / "hello.log",
+        artifacts / "report.json",
     ]
     on_disk = json.loads((artifacts / "report.json").read_text(encoding="utf-8"))
     assert on_disk == report.model_dump()
@@ -198,9 +208,9 @@ def test_command_failures_report_exit_code_stdout_mismatch_and_spawn_errors(
     ]
     assert "code 3" in report.targets[0].detail
     assert "'expected'" in report.targets[1].detail
-    assert report.diagnostics[0].path == ".hypragent/live/exit-3.log"
+    assert report.diagnostics[0].path == report.artifacts[0]
     assert report.diagnostics[0].severity == "error"
-    artifacts = project / ".hypragent" / "live"
+    artifacts = _run_dir(project, report)
     assert "boom" in (artifacts / "exit-3.log").read_text(encoding="utf-8")
     assert "actual" in (artifacts / "wrong-output.log").read_text(encoding="utf-8")
     assert (artifacts / "missing.log").is_file()
@@ -226,7 +236,7 @@ def test_target_filter_selects_one_and_unknown_target_raises(project: Path) -> N
     )
     report = run_live_validation(project, config, target_filter="two")
     assert [o.name for o in report.targets] == ["two"]
-    assert not (project / ".hypragent/live/one.log").exists()
+    assert not list(project.rglob("one.log"))
 
     with pytest.raises(ValueError, match="Unknown live target: 'nope'"):
         run_live_validation(project, config, target_filter="nope")
@@ -250,16 +260,21 @@ def test_log_artifacts_stay_inside_artifacts_dir_and_never_collide(
         )
     )
     report = run_live_validation(project, config)
-    assert [o.artifact_path for o in report.targets] == [
-        "out/live/escape-me.log",
-        "out/live/dup.log",
-        "out/live/dup-2.log",
-        "out/live/dup-2-2.log",
-        "out/live/DUP-3.log",
+    directory = _run_dir(project, report)
+    assert directory.parent == project / "out/live"
+    assert [
+        (project / path).relative_to(directory).as_posix()
+        for path in report.artifacts[:-1]
+    ] == [
+        "escape-me.log",
+        "dup.log",
+        "dup-2.log",
+        "dup-2-2.log",
+        "DUP-3.log",
     ]
-    assert "first" in (project / "out/live/dup.log").read_text(encoding="utf-8")
-    assert "second" in (project / "out/live/dup-2.log").read_text(encoding="utf-8")
-    assert sorted(p.name for p in (project / "out" / "live").iterdir()) == [
+    assert "first" in (directory / "dup.log").read_text(encoding="utf-8")
+    assert "second" in (directory / "dup-2.log").read_text(encoding="utf-8")
+    assert sorted(p.name for p in directory.iterdir()) == [
         "DUP-3.log",
         "dup-2-2.log",
         "dup-2.log",
@@ -268,9 +283,11 @@ def test_log_artifacts_stay_inside_artifacts_dir_and_never_collide(
         "report.json",
     ]
     focused = run_live_validation(project, config, target_filter="dup-2")
-    assert focused.targets[0].artifact_path == "out/live/dup-2-2.log"
-    assert "third" in (project / "out/live/dup-2-2.log").read_text()
-    assert "second" in (project / "out/live/dup-2.log").read_text()
+    focused_dir = _run_dir(project, focused)
+    assert focused_dir != directory
+    assert project / focused.artifacts[0] == focused_dir / "dup-2-2.log"
+    assert "third" in (focused_dir / "dup-2-2.log").read_text()
+    assert "second" in (directory / "dup-2.log").read_text()
 
 
 def test_uncovered_layers_are_reported_and_deduplicated(project: Path) -> None:
@@ -306,7 +323,7 @@ def test_api_target_polls_real_loopback_server_and_cleans_up(project: Path) -> N
     assert outcome.uncovered_layers == [DEFAULT_TIER2_GAP]
     assert report.uncovered_layers == [DEFAULT_TIER2_GAP]
 
-    artifacts = project / ".hypragent" / "live"
+    artifacts = _run_dir(project, report)
     log = (artifacts / "api.log").read_text(encoding="utf-8")
     port = shlex.split(outcome.command)[-2]
     assert f"GET http://127.0.0.1:{port}/health?probe=1 -> 200" in log
@@ -314,7 +331,7 @@ def test_api_target_polls_real_loopback_server_and_cleans_up(project: Path) -> N
     assert "server starting" in log
     on_disk = json.loads((artifacts / "report.json").read_text(encoding="utf-8"))
     assert on_disk == report.model_dump()
-    assert ".hypragent/live/report.json" in report.artifacts
+    assert json.loads((project / ".hypragent/live/report.json").read_text()) == on_disk
     _assert_server_stopped(project, report)
 
 
@@ -332,7 +349,7 @@ def test_api_target_supports_post_with_json_payload_and_error_status(
     ok_report = run_live_validation(project, _live_config(ok_target))
     assert ok_report.ok, ok_report.diagnostics
     assert ok_report.targets[0].status_code == 200
-    ok_log = (project / ".hypragent/live/post-ok.log").read_text(encoding="utf-8")
+    ok_log = (_run_dir(project, ok_report) / "post-ok.log").read_text(encoding="utf-8")
     assert "POST http://127.0.0.1:" in ok_log
     assert "-> 200" in ok_log
     _assert_server_stopped(project, ok_report)
@@ -388,9 +405,9 @@ def test_server_that_exits_or_never_listens_fails_with_captured_log(
     assert "exited with code 3" in report.targets[0].detail
     assert "did not respond within 1s" in report.targets[1].detail
     assert all(o.status_code is None for o in report.targets)
-    log = (project / ".hypragent/live/crashed.log").read_text(encoding="utf-8")
+    log = (_run_dir(project, report) / "crashed.log").read_text(encoding="utf-8")
     assert "boom" in log
-    assert not (project / ".hypragent/live/server.pid").exists()
+    assert not (_run_dir(project, report) / "server.pid").exists()
 
 
 def test_live_cli_reports_skip_pass_failure_and_unknown_target(project: Path) -> None:
@@ -420,13 +437,15 @@ def test_live_cli_reports_skip_pass_failure_and_unknown_target(project: Path) ->
     assert res.exit_code == 0, res.output
     assert "PASS hello (cli, tier2," in res.output
     assert f"Uncovered: {DEFAULT_TIER2_GAP}" in res.output
-    assert "Artifact: .hypragent/live/report.json" in res.output
+    assert (
+        "Artifact: .hypragent/live/run-" in res.output and "/report.json" in res.output
+    )
     assert "OK 1/1 live targets passed" in res.output
 
     res = runner.invoke(local_app, ["live", str(project)])
     assert res.exit_code == 1
     assert "FAIL broken (command, tier2," in res.output
-    assert "log: .hypragent/live/broken.log" in res.output
+    assert "log: .hypragent/live/run-" in res.output and "/broken.log" in res.output
     assert "FAILED 1/2 live targets passed" in res.output
 
     res = runner.invoke(local_app, ["live", str(project), "--json"])
@@ -458,7 +477,7 @@ def test_live_cli_resolves_project_root_from_a_subdirectory(project: Path) -> No
     res = runner.invoke(local_app, ["live", str(nested), "--json"])
     assert res.exit_code == 0, res.output
     assert json.loads(res.stdout)["ok"] is True
-    assert (project / ".hypragent" / "live" / "t.log").is_file()
+    assert (project / json.loads(res.stdout)["artifacts"][0]).is_file()
     assert not (nested / ".hypragent").exists()
 
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -17,7 +16,9 @@ from hypragent.fs import clean_subprocess_env
 from hypragent.hooks import check_hooks
 from hypragent.hygiene import check_hygiene
 from hypragent.live import run_live_validation
+from hypragent.locks import lock_check_directory
 from hypragent.perf import check_perf
+from hypragent.process import CommandLimitError, run_text
 from hypragent.shims import check_shims
 from hypragent.steps import GateStep, pipeline_steps
 from hypragent.tests_audit import check_tests, duration_diagnostics
@@ -119,7 +120,7 @@ def _run_in_process_check(
         return _outcome_from_report(
             step, ok=True, skipped=True, summary=step.skip_reason
         )
-    if not step.argv or step.argv[0] != "hypragent":
+    if step.project_command or not step.argv or step.argv[0] != "hypragent":
         return None
     sub = step.argv[1] if len(step.argv) > 1 else ""
     if sub == "deps":
@@ -180,15 +181,14 @@ def _run_shell_step(
     step: GateStep, project_root: Path, config: HypragentConfig
 ) -> StepOutcome:
     cwd = (project_root / step.cwd_rel).resolve()
-    proc = subprocess.run(
-        list(step.argv),
-        cwd=cwd,
-        env=clean_subprocess_env(),
-        text=True,
-        errors="replace",
-        capture_output=True,
-        check=False,
-    )
+    with lock_check_directory(cwd, step.lock_file) as workdir:
+        proc = run_text(
+            step.argv,
+            cwd=workdir,
+            env=clean_subprocess_env(),
+            timeout=config.gate.timeout_seconds,
+            limit=config.gate.max_output_bytes,
+        )
     parts = [chunk.strip() for chunk in (proc.stdout, proc.stderr) if chunk.strip()]
     limit = config.tests.max_test_duration_ms
     diagnostics = (
@@ -212,6 +212,13 @@ def _run_step(step: GateStep, root: Path, config: HypragentConfig) -> StepOutcom
         if outcome is not None:
             return outcome
         return _run_shell_step(step, root, config)
+    except CommandLimitError as exc:
+        return _outcome_from_report(
+            step,
+            ok=False,
+            output=(exc.stdout + exc.stderr).decode(errors="replace"),
+            diagnostics=[Diagnostic(rule=f"gate:{exc.reason}", message=str(exc))],
+        )
     except (ValueError, OSError) as exc:
         return _outcome_from_report(
             step,
@@ -262,7 +269,7 @@ def run_pipeline_gate(
         if not outcome.ok:
             if failed_step is None:
                 failed_step = step.name
-            if fail_fast:
+            if fail_fast or step.lock_file is not None:
                 break
 
     total_ms = int((time.perf_counter() - gate_start) * 1000)

@@ -51,11 +51,12 @@ def hooks_sync(
     ] = False,
 ) -> None:
     """Write thin `.githooks/` wrappers and optionally activate `core.hooksPath`."""
-    from hypragent.config import load_config
+    from hypragent.config import load_config, resolve_project_root
     from hypragent.hooks import sync_hooks
 
     root = require_existing_dir(path, as_json=as_json)
     try:
+        root = resolve_project_root(root)
         config = load_config(root)
         sync_result = sync_hooks(
             root, config, dry_run=dry_run, activate=activate, force=force
@@ -107,12 +108,13 @@ def hooks_check(
     ] = False,
 ) -> None:
     """Exit non-zero if `.githooks/` drifted from `hypragent`."""
-    from hypragent.config import load_config
+    from hypragent.config import load_config, resolve_project_root
     from hypragent.diagnostics import Diagnostic
     from hypragent.hooks import check_hooks, hook_activation_warning
 
     root = require_existing_dir(path, as_json=as_json)
     try:
+        root = resolve_project_root(root)
         config = load_config(root)
         issues = check_hooks(root, config)
         warning = hook_activation_warning(root)

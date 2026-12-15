@@ -19,6 +19,7 @@ from hypragent.config import (
     resolve_project_root,
 )
 from hypragent.fs import read_json_object
+from hypragent.locks import pnpm_root
 from hypragent.shims import ShimEntry, index_shims
 
 Ecosystem = Literal["python", "npm"]
@@ -114,13 +115,13 @@ def _strip_yaml_quotes(raw: str) -> str:
 @dataclass(slots=True)
 class _ImporterParserState:
     in_importers: bool = False
-    in_root: bool = False
+    in_importer: bool = False
     in_dep_section: bool = False
     current_pkg: str | None = None
 
 
-def _parse_pnpm_root_importers(lines: list[str]) -> dict[str, str]:
-    """Read root-importer (`importers:.`) resolved versions from `pnpm-lock.yaml`."""
+def _parse_pnpm_importer(lines: list[str], importer: str) -> dict[str, str]:
+    """Read one workspace package's resolved versions from `pnpm-lock.yaml`."""
     versions: dict[str, str] = {}
     state = _ImporterParserState()
 
@@ -131,7 +132,7 @@ def _parse_pnpm_root_importers(lines: list[str]) -> dict[str, str]:
         indent = len(line) - len(line.lstrip(" "))
         if indent == 0:
             state.in_importers = stripped == "importers:"
-            state.in_root = False
+            state.in_importer = False
             state.in_dep_section = False
             state.current_pkg = None
             continue
@@ -139,10 +140,10 @@ def _parse_pnpm_root_importers(lines: list[str]) -> dict[str, str]:
             continue
         if indent == 2:
             key = _strip_yaml_quotes(stripped.rstrip(":"))
-            state.in_root = key == "."
+            state.in_importer = key == importer
             state.in_dep_section = False
             state.current_pkg = None
-        elif state.in_root and indent == 4:
+        elif state.in_importer and indent == 4:
             state.in_dep_section = stripped in _PNPM_IMPORTER_DEP_SECTIONS
             state.current_pkg = None
         elif state.in_dep_section and indent == 6 and stripped.endswith(":"):
@@ -160,7 +161,7 @@ def _parse_pnpm_root_importers(lines: list[str]) -> dict[str, str]:
     return versions
 
 
-def _read_pnpm_lock_versions(lock_path: Path) -> dict[str, list[str]]:
+def _read_pnpm_lock_versions(lock_path: Path, importer: str) -> dict[str, list[str]]:
     if not lock_path.is_file():
         return {}
     lines = lock_path.read_text(encoding="utf-8").splitlines()
@@ -179,8 +180,8 @@ def _read_pnpm_lock_versions(lock_path: Path) -> dict[str, list[str]]:
         if match:
             name, ver = match.group(1).strip(), match.group(2).strip()
             versions.setdefault(name, []).append(ver)
-    # Root importer versions take precedence over multi-version `packages:` entries.
-    versions.update({k: [v] for k, v in _parse_pnpm_root_importers(lines).items()})
+    # Selected importer versions take precedence over multi-version `packages:` entries.
+    versions.update({k: [v] for k, v in _parse_pnpm_importer(lines, importer).items()})
     return versions
 
 
@@ -275,13 +276,16 @@ def _audit_python_deps(
 
 def _audit_npm_deps(
     ts_root: Path,
+    workspace: Path,
     shims_by_pkg: dict[str, list[ShimEntry]],
     *,
     offline: bool,
     statuses: list[DependencyStatus],
     warnings: list[str],
 ) -> None:
-    locked_npm = _read_pnpm_lock_versions(ts_root / "pnpm-lock.yaml")
+    locked_npm = _read_pnpm_lock_versions(
+        workspace / "pnpm-lock.yaml", ts_root.relative_to(workspace).as_posix()
+    )
     locked_npm_lower = {k.lower(): k for k in locked_npm}
     direct_npm = set(_read_direct_npm_deps(ts_root / "package.json"))
     for key in shims_by_pkg:
@@ -373,10 +377,12 @@ def audit_dependencies(
             warnings=warnings,
         )
 
+    workspace = pnpm_root(root, config)
+    ts_root = root / config.web_dir if "python" in config.stacks else root
     if has_typescript_stack(config.stacks):
-        ts_root = root if config.web_dir == "." else root / config.web_dir
         _audit_npm_deps(
             ts_root,
+            workspace,
             npm_shims,
             offline=offline,
             statuses=statuses,
@@ -384,16 +390,16 @@ def audit_dependencies(
         )
 
     for manifest, lock, enabled in (
-        (root / "pyproject.toml", "uv.lock", "python" in config.stacks),
+        (root / "pyproject.toml", root / "uv.lock", "python" in config.stacks),
         (
-            root / config.web_dir / "package.json",
-            "pnpm-lock.yaml",
+            ts_root / "package.json",
+            workspace / "pnpm-lock.yaml",
             has_typescript_stack(config.stacks),
         ),
     ):
-        if enabled and manifest.is_file() and not (manifest.parent / lock).is_file():
+        if enabled and manifest.is_file() and not lock.is_file():
             warnings.append(
-                f"Missing {lock} beside {manifest.name}. Sync dependencies first."
+                f"Missing {lock.name} beside {manifest.name}. Sync dependencies first."
             )
     warnings.extend(
         f"No locked version for {dep.ecosystem} dependency {dep.name}."

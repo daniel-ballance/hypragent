@@ -10,9 +10,10 @@ import shlex
 import signal
 import socket
 import subprocess
-import sys
+import tempfile
 import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -31,6 +32,7 @@ from hypragent.config import (
 )
 from hypragent.diagnostics import CheckReport, Diagnostic
 from hypragent.fs import atomic_write_text, clean_subprocess_env, format_json
+from hypragent.process import Capture, CommandLimitError, kill_group, run_bytes
 
 NO_TARGETS_SUMMARY = (
     "No live validation targets configured under [tool.hypragent.live]."
@@ -215,17 +217,15 @@ def _check_stdout(target: LiveSmokeTarget, raw: bytes) -> _Failure | None:
 def _probe_command(target: LiveSmokeTarget, argv: list[str], cwd: Path) -> _Probe:
     command = shlex.join(argv)
     try:
-        proc = subprocess.run(
+        proc = run_bytes(
             argv,
             cwd=cwd,
             env={**clean_subprocess_env(), **target.env},
             timeout=target.timeout_seconds,
-            capture_output=True,
-            check=False,
         )
-    except subprocess.TimeoutExpired as exc:
+    except CommandLimitError as exc:
         log = f"$ {command}\n{_as_text(exc.stdout)}{_as_text(exc.stderr)}"
-        detail = f"Command timed out after {target.timeout_seconds}s."
+        detail = str(exc)
         return _Probe(command, log, _Failure("live:command-failed", detail))
     except OSError as exc:
         detail = f"Command could not be started: {exc}"
@@ -262,6 +262,11 @@ def _reserve_loopback_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def _stop_reading(sock: socket.socket) -> None:
+    with suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
 def _http_request(
     url: str,
     timeout: float,
@@ -275,6 +280,7 @@ def _http_request(
         if parts.scheme == "https"
         else http.client.HTTPConnection
     )
+    deadline = time.monotonic() + timeout
     conn = connection_cls(parts.hostname or "127.0.0.1", parts.port, timeout=timeout)
     try:
         path = parts.path or "/"
@@ -286,15 +292,27 @@ def _http_request(
             headers["Content-Type"] = "application/json"
             headers["Content-Length"] = str(len(payload))
         conn.request(method, target_path, body=payload, headers=headers)
-        response = conn.getresponse()
-        body = response.read(_MAX_BODY_BYTES + 1)
-        return response.status, body
+        # A socket's inactivity timeout alone allows a trickling response forever.
+        if conn.sock is None:
+            raise ConnectionError("HTTP connection closed before the response")
+        timer = threading.Timer(
+            deadline - time.monotonic(), _stop_reading, (conn.sock,)
+        )
+        timer.start()
+        try:
+            with conn.getresponse() as response:
+                body = response.read(_MAX_BODY_BYTES + 1)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("HTTP response deadline exceeded")
+                return response.status, body
+        finally:
+            timer.cancel()
     finally:
         conn.close()
 
 
 def _await_response(
-    proc: subprocess.Popen[str],
+    proc: subprocess.Popen[bytes],
     url: str,
     timeout_seconds: int,
     *,
@@ -331,30 +349,16 @@ def _await_response(
         waiter.wait(_POLL_INTERVAL_SECONDS)
 
 
-def _signal_group(proc: subprocess.Popen[str], sig: signal.Signals) -> None:
-    """Signal only the run-owned process group (session leader is `proc`)."""
-    try:
-        if sys.platform == "win32":
-            proc.terminate()
+def _terminate_process_group(proc: subprocess.Popen[bytes]) -> None:
+    """Let the server clean up, then stop any remaining children."""
+    with suppress(ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGTERM)
         else:
-            os.killpg(proc.pid, sig)
-    except (ProcessLookupError, PermissionError):
-        return
-
-
-def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
-    """Stop the spawned server group: SIGTERM, bounded wait, then SIGKILL."""
-    _signal_group(proc, signal.SIGTERM)
-    try:
+            proc.terminate()
         proc.wait(timeout=_TERMINATE_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
-        _signal_group(proc, signal.SIGKILL)
-        proc.wait(timeout=_TERMINATE_GRACE_SECONDS)
-
-
-def _drain(proc: subprocess.Popen[str], sink: list[str]) -> None:
-    if proc.stdout is not None:
-        sink.extend(proc.stdout)
+    kill_group(proc)
+    proc.wait(timeout=_TERMINATE_GRACE_SECONDS)
 
 
 def _probe_server(
@@ -373,8 +377,7 @@ def _probe_server(
             start_new_session=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
+            stdin=subprocess.DEVNULL,
         )
     except OSError as exc:
         detail = f"Server could not be started: {exc}"
@@ -382,9 +385,7 @@ def _probe_server(
             command, f"$ {command}\n{exc}\n", _Failure("live:command-failed", detail)
         )
 
-    server_output: list[str] = []
-    reader = threading.Thread(target=_drain, args=(proc, server_output), daemon=True)
-    reader.start()
+    capture = Capture(proc)
     try:
         response = _await_response(
             proc,
@@ -395,11 +396,11 @@ def _probe_server(
         )
     finally:
         _terminate_process_group(proc)
-        reader.join(timeout=_TERMINATE_GRACE_SECONDS)
-        if not reader.is_alive() and proc.stdout is not None:
-            proc.stdout.close()
+        capture.finish()
 
-    server_log = f"--- server log ---\n{''.join(server_output)}"
+    server_log = f"--- server log ---\n{_as_text(bytes(capture.stdout))}"
+    if capture.failure is not None:
+        response = _Failure("live:output-limit", capture.failure)
     if isinstance(response, _Failure):
         return _Probe(command, f"$ {command}\n{server_log}", response)
 
@@ -449,7 +450,7 @@ def _run_target(
     duration_ms = int((time.perf_counter() - started) * 1000)
 
     artifact_rel = f"{artifacts_rel}/{log_name}.log"
-    atomic_write_text(root / artifact_rel, probe.log)
+    atomic_write_text(root / artifact_rel, probe.log, private=True)
     uncovered = list(target.uncovered_layers)
     if not uncovered and target.tier == "tier2":
         uncovered = [DEFAULT_TIER2_GAP]
@@ -496,8 +497,10 @@ def run_live_validation(
     if not selected:
         return LiveReport(ok=True, skipped=True, summary=NO_TARGETS_SUMMARY)
 
-    artifacts_rel = config.live.artifacts_dir
-    (root / artifacts_rel).mkdir(parents=True, exist_ok=True)
+    base = root / config.live.artifacts_dir
+    base.mkdir(parents=True, exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=base))
+    artifacts_rel = run_dir.relative_to(root).as_posix()
     outcomes: list[LiveTargetOutcome] = []
     diagnostics: list[Diagnostic] = []
     for idx, target in selected:
@@ -525,5 +528,7 @@ def run_live_validation(
             f"{len(uncovered)} uncovered layer(s) recorded."
         ),
     )
-    atomic_write_text(root / report_rel, format_json(report.model_dump()))
+    serialized = format_json(report.model_dump())
+    atomic_write_text(root / report_rel, serialized, private=True)
+    atomic_write_text(base / "report.json", serialized, private=True)
     return report

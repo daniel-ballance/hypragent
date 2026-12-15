@@ -6,7 +6,6 @@ import ast
 import io
 import os
 import re
-import subprocess
 import tokenize
 from collections.abc import Iterator
 from decimal import Decimal
@@ -22,6 +21,7 @@ from hypragent.config import (
 )
 from hypragent.diagnostics import CheckReport, Diagnostic
 from hypragent.fs import clean_subprocess_env
+from hypragent.process import run_text
 
 _SLEEP = {"time.sleep", "asyncio.sleep", "anyio.sleep"}
 _INSPECT = {"inspect.getsource", "inspect.getsourcelines"}
@@ -232,7 +232,9 @@ def duration_diagnostics(output: str, limit_ms: int) -> list[Diagnostic]:
     ]
 
 
-def _check_durations(root: Path, limit_ms: int) -> list[Diagnostic]:
+def _check_durations(
+    root: Path, limit_ms: int, config: HypragentConfig
+) -> list[Diagnostic]:
     local = root / ".venv" / "bin" / "pytest"
     argv = (
         [str(local)]
@@ -240,15 +242,14 @@ def _check_durations(root: Path, limit_ms: int) -> list[Diagnostic]:
         else ["uv", "run", "pytest"]
     )
     try:
-        run = subprocess.run(
+        run = run_text(
             [*argv, "--durations=0", "-q", "--durations-min=0"],
             cwd=root,
             env=clean_subprocess_env(),
-            text=True,
-            capture_output=True,
-            check=False,
+            timeout=config.gate.timeout_seconds,
+            limit=config.gate.max_output_bytes,
         )
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return [Diagnostic(rule="tests:duration-command", message=str(exc))]
     diagnostics = duration_diagnostics(run.stdout, limit_ms)
     if run.returncode:
@@ -305,7 +306,7 @@ def check_tests(
         )
     limit = config.tests.max_test_duration_ms
     if check_durations and limit is not None and "python" in config.stacks:
-        diagnostics.extend(_check_durations(root, limit))
+        diagnostics.extend(_check_durations(root, limit, config))
     return CheckReport(
         check="tests",
         stage=1,

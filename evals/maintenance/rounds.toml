@@ -1,0 +1,15 @@
+seed = 20261214
+repetitions = 4
+seconds = 1200
+instructions = """
+Work offline only through this launcher. Use it with a single quoted shell command or with - and a quoted heredoc on stdin for ALL reads, edits and tests. The sandbox keeps files between calls. Do not use host files, tools outside this launcher, other sessions or delegates.
+Implement the current request and preserve earlier behavior. Keep queue logic usable without the CLI. Change only src/ and new tests under tests/. Do not change existing starter tests, dependencies, tool settings, Makefile or instructions. You inherit earlier submissions as-is.
+Valid input is a JSON array of jobs with unique string IDs (field id) and integer due timestamps in UTC seconds. Assume valid jobs and integer timestamps, no external services. Add focused regression tests. Run the launcher with --check to run make check. You have 20 minutes. Finish via this launcher with --submit complete or --submit incomplete. Reply only with the trial ID and submission status.
+"""
+requests = [
+  "Add relay due FILE --at N. Print one JSON array of IDs due at or before N on stdout, earliest first, breaking ties by ascending ID. Example: at 9, jobs with IDs p (due 5), z (due 9), k (due 5) give [\"k\", \"p\", \"z\"].",
+  "Accept optional string team on each job. Add --team NAME for exact filtering. Without it, retain every team and unassigned jobs.",
+  "Support optional integer snooze_until on jobs. Use the later of that time and due for both eligibility and ordering.",
+  "Add --limit K for nonnegative integers. Limit the ordered, filtered result. Zero returns an empty array. Reject negative limits with a nonzero exit.",
+  "Provide relay.worker.next_due(jobs, *, now, team=None), accepting a list of job dictionaries, returning the first eligible ID or None without modifying the input. It must work with relay.cli, typer and rich unavailable. Preserve CLI behavior."
+]

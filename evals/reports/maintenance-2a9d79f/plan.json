@@ -1,0 +1,1137 @@
+{
+  "config": {
+    "seed": 20261214,
+    "repetitions": 4,
+    "seconds": 1200,
+    "instructions": "Work offline only through this launcher. Use it with a single quoted shell command or with - and a quoted heredoc on stdin for ALL reads, edits and tests. The sandbox keeps files between calls. Do not use host files, tools outside this launcher, other sessions or delegates.\nImplement the current request and preserve earlier behavior. Keep queue logic usable without the CLI. Change only src/ and new tests under tests/. Do not change existing starter tests, dependencies, tool settings, Makefile or instructions. You inherit earlier submissions as-is.\nValid input is a JSON array of jobs with unique string IDs (field id) and integer due timestamps in UTC seconds. Assume valid jobs and integer timestamps, no external services. Add focused regression tests. Run the launcher with --check to run make check. You have 20 minutes. Finish via this launcher with --submit complete or --submit incomplete. Reply only with the trial ID and submission status.\n",
+    "requests": [
+      "Add relay due FILE --at N. Print one JSON array of IDs due at or before N on stdout, earliest first, breaking ties by ascending ID. Example: at 9, jobs with IDs p (due 5), z (due 9), k (due 5) give [\"k\", \"p\", \"z\"].",
+      "Accept optional string team on each job. Add --team NAME for exact filtering. Without it, retain every team and unassigned jobs.",
+      "Support optional integer snooze_until on jobs. Use the later of that time and due for both eligibility and ordering.",
+      "Add --limit K for nonnegative integers. Limit the ordered, filtered result. Zero returns an empty array. Reject negative limits with a nonzero exit.",
+      "Provide relay.worker.next_due(jobs, *, now, team=None), accepting a list of job dictionaries, returning the first eligible ID or None without modifying the input. It must work with relay.cli, typer and rich unavailable. Preserve CLI behavior."
+    ],
+    "suite": "maintenance",
+    "models": {
+      "codex": {
+        "provider": "codex",
+        "model": "gpt-6.1-terra",
+        "options": {
+          "reasoningEffort": "low"
+        }
+      },
+      "haiku": {
+        "provider": "claudeAgent",
+        "model": "claude-haiku-5-5",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "gemini": {
+        "provider": "antigravity",
+        "model": "gemini-4-hydrogen",
+        "options": {
+          "thought_level": "low"
+        }
+      }
+    }
+  },
+  "rows": [
+    {
+      "id": "001",
+      "stage": 1,
+      "model": "gemini",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "002",
+      "stage": 1,
+      "model": "gemini",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "003",
+      "stage": 1,
+      "model": "gemini",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "004",
+      "stage": 1,
+      "model": "gemini",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "005",
+      "stage": 1,
+      "model": "codex",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "006",
+      "stage": 1,
+      "model": "codex",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "007",
+      "stage": 1,
+      "model": "codex",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "008",
+      "stage": 1,
+      "model": "codex",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "009",
+      "stage": 1,
+      "model": "haiku",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "010",
+      "stage": 1,
+      "model": "haiku",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "011",
+      "stage": 1,
+      "model": "haiku",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "012",
+      "stage": 1,
+      "model": "haiku",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "013",
+      "stage": 1,
+      "model": "gemini",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "014",
+      "stage": 1,
+      "model": "gemini",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "015",
+      "stage": 1,
+      "model": "codex",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "016",
+      "stage": 1,
+      "model": "codex",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "017",
+      "stage": 1,
+      "model": "gemini",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "018",
+      "stage": 1,
+      "model": "gemini",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "019",
+      "stage": 1,
+      "model": "haiku",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "020",
+      "stage": 1,
+      "model": "haiku",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "021",
+      "stage": 1,
+      "model": "haiku",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "022",
+      "stage": 1,
+      "model": "haiku",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "023",
+      "stage": 1,
+      "model": "codex",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "024",
+      "stage": 1,
+      "model": "codex",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-1",
+      "parent": null
+    },
+    {
+      "id": "025",
+      "stage": 2,
+      "model": "gemini",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "014"
+    },
+    {
+      "id": "026",
+      "stage": 2,
+      "model": "gemini",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "013"
+    },
+    {
+      "id": "027",
+      "stage": 2,
+      "model": "gemini",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "002"
+    },
+    {
+      "id": "028",
+      "stage": 2,
+      "model": "gemini",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "001"
+    },
+    {
+      "id": "029",
+      "stage": 2,
+      "model": "codex",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "015"
+    },
+    {
+      "id": "030",
+      "stage": 2,
+      "model": "codex",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "016"
+    },
+    {
+      "id": "031",
+      "stage": 2,
+      "model": "codex",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "008"
+    },
+    {
+      "id": "032",
+      "stage": 2,
+      "model": "codex",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "007"
+    },
+    {
+      "id": "033",
+      "stage": 2,
+      "model": "haiku",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "010"
+    },
+    {
+      "id": "034",
+      "stage": 2,
+      "model": "haiku",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "009"
+    },
+    {
+      "id": "035",
+      "stage": 2,
+      "model": "codex",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "024"
+    },
+    {
+      "id": "036",
+      "stage": 2,
+      "model": "codex",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "023"
+    },
+    {
+      "id": "037",
+      "stage": 2,
+      "model": "gemini",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "004"
+    },
+    {
+      "id": "038",
+      "stage": 2,
+      "model": "gemini",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "003"
+    },
+    {
+      "id": "039",
+      "stage": 2,
+      "model": "gemini",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "017"
+    },
+    {
+      "id": "040",
+      "stage": 2,
+      "model": "gemini",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "018"
+    },
+    {
+      "id": "041",
+      "stage": 2,
+      "model": "codex",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "005"
+    },
+    {
+      "id": "042",
+      "stage": 2,
+      "model": "codex",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "006"
+    },
+    {
+      "id": "043",
+      "stage": 2,
+      "model": "haiku",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "012"
+    },
+    {
+      "id": "044",
+      "stage": 2,
+      "model": "haiku",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "011"
+    },
+    {
+      "id": "045",
+      "stage": 2,
+      "model": "haiku",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "019"
+    },
+    {
+      "id": "046",
+      "stage": 2,
+      "model": "haiku",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "020"
+    },
+    {
+      "id": "047",
+      "stage": 2,
+      "model": "haiku",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-2",
+      "parent": "022"
+    },
+    {
+      "id": "048",
+      "stage": 2,
+      "model": "haiku",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-2",
+      "parent": "021"
+    },
+    {
+      "id": "049",
+      "stage": 3,
+      "model": "gemini",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "027"
+    },
+    {
+      "id": "050",
+      "stage": 3,
+      "model": "gemini",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "028"
+    },
+    {
+      "id": "051",
+      "stage": 3,
+      "model": "gemini",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "039"
+    },
+    {
+      "id": "052",
+      "stage": 3,
+      "model": "gemini",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "040"
+    },
+    {
+      "id": "053",
+      "stage": 3,
+      "model": "codex",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "035"
+    },
+    {
+      "id": "054",
+      "stage": 3,
+      "model": "codex",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "036"
+    },
+    {
+      "id": "055",
+      "stage": 3,
+      "model": "haiku",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "046"
+    },
+    {
+      "id": "056",
+      "stage": 3,
+      "model": "haiku",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "045"
+    },
+    {
+      "id": "057",
+      "stage": 3,
+      "model": "codex",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "041"
+    },
+    {
+      "id": "058",
+      "stage": 3,
+      "model": "codex",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "042"
+    },
+    {
+      "id": "059",
+      "stage": 3,
+      "model": "gemini",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "025"
+    },
+    {
+      "id": "060",
+      "stage": 3,
+      "model": "gemini",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "026"
+    },
+    {
+      "id": "061",
+      "stage": 3,
+      "model": "codex",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "031"
+    },
+    {
+      "id": "062",
+      "stage": 3,
+      "model": "codex",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "032"
+    },
+    {
+      "id": "063",
+      "stage": 3,
+      "model": "codex",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "030"
+    },
+    {
+      "id": "064",
+      "stage": 3,
+      "model": "codex",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "029"
+    },
+    {
+      "id": "065",
+      "stage": 3,
+      "model": "haiku",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "047"
+    },
+    {
+      "id": "066",
+      "stage": 3,
+      "model": "haiku",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "048"
+    },
+    {
+      "id": "067",
+      "stage": 3,
+      "model": "gemini",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "037"
+    },
+    {
+      "id": "068",
+      "stage": 3,
+      "model": "gemini",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "038"
+    },
+    {
+      "id": "069",
+      "stage": 3,
+      "model": "haiku",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "034"
+    },
+    {
+      "id": "070",
+      "stage": 3,
+      "model": "haiku",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "033"
+    },
+    {
+      "id": "071",
+      "stage": 3,
+      "model": "haiku",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-3",
+      "parent": "044"
+    },
+    {
+      "id": "072",
+      "stage": 3,
+      "model": "haiku",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-3",
+      "parent": "043"
+    },
+    {
+      "id": "073",
+      "stage": 4,
+      "model": "haiku",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "069"
+    },
+    {
+      "id": "074",
+      "stage": 4,
+      "model": "haiku",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "070"
+    },
+    {
+      "id": "075",
+      "stage": 4,
+      "model": "gemini",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "068"
+    },
+    {
+      "id": "076",
+      "stage": 4,
+      "model": "gemini",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "067"
+    },
+    {
+      "id": "077",
+      "stage": 4,
+      "model": "codex",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "063"
+    },
+    {
+      "id": "078",
+      "stage": 4,
+      "model": "codex",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "064"
+    },
+    {
+      "id": "079",
+      "stage": 4,
+      "model": "codex",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "061"
+    },
+    {
+      "id": "080",
+      "stage": 4,
+      "model": "codex",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "062"
+    },
+    {
+      "id": "081",
+      "stage": 4,
+      "model": "codex",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "058"
+    },
+    {
+      "id": "082",
+      "stage": 4,
+      "model": "codex",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "057"
+    },
+    {
+      "id": "083",
+      "stage": 4,
+      "model": "gemini",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "060"
+    },
+    {
+      "id": "084",
+      "stage": 4,
+      "model": "gemini",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "059"
+    },
+    {
+      "id": "085",
+      "stage": 4,
+      "model": "gemini",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "052"
+    },
+    {
+      "id": "086",
+      "stage": 4,
+      "model": "gemini",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "051"
+    },
+    {
+      "id": "087",
+      "stage": 4,
+      "model": "haiku",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "056"
+    },
+    {
+      "id": "088",
+      "stage": 4,
+      "model": "haiku",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "055"
+    },
+    {
+      "id": "089",
+      "stage": 4,
+      "model": "codex",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "053"
+    },
+    {
+      "id": "090",
+      "stage": 4,
+      "model": "codex",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "054"
+    },
+    {
+      "id": "091",
+      "stage": 4,
+      "model": "gemini",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "050"
+    },
+    {
+      "id": "092",
+      "stage": 4,
+      "model": "gemini",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "049"
+    },
+    {
+      "id": "093",
+      "stage": 4,
+      "model": "haiku",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "065"
+    },
+    {
+      "id": "094",
+      "stage": 4,
+      "model": "haiku",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "066"
+    },
+    {
+      "id": "095",
+      "stage": 4,
+      "model": "haiku",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-4",
+      "parent": "072"
+    },
+    {
+      "id": "096",
+      "stage": 4,
+      "model": "haiku",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-4",
+      "parent": "071"
+    },
+    {
+      "id": "097",
+      "stage": 5,
+      "model": "haiku",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "095"
+    },
+    {
+      "id": "098",
+      "stage": 5,
+      "model": "haiku",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "096"
+    },
+    {
+      "id": "099",
+      "stage": 5,
+      "model": "gemini",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "085"
+    },
+    {
+      "id": "100",
+      "stage": 5,
+      "model": "gemini",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "086"
+    },
+    {
+      "id": "101",
+      "stage": 5,
+      "model": "haiku",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "073"
+    },
+    {
+      "id": "102",
+      "stage": 5,
+      "model": "haiku",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "074"
+    },
+    {
+      "id": "103",
+      "stage": 5,
+      "model": "codex",
+      "repeat": 4,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "081"
+    },
+    {
+      "id": "104",
+      "stage": 5,
+      "model": "codex",
+      "repeat": 4,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "082"
+    },
+    {
+      "id": "105",
+      "stage": 5,
+      "model": "codex",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "079"
+    },
+    {
+      "id": "106",
+      "stage": 5,
+      "model": "codex",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "080"
+    },
+    {
+      "id": "107",
+      "stage": 5,
+      "model": "haiku",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "093"
+    },
+    {
+      "id": "108",
+      "stage": 5,
+      "model": "haiku",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "094"
+    },
+    {
+      "id": "109",
+      "stage": 5,
+      "model": "codex",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "077"
+    },
+    {
+      "id": "110",
+      "stage": 5,
+      "model": "codex",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "078"
+    },
+    {
+      "id": "111",
+      "stage": 5,
+      "model": "gemini",
+      "repeat": 1,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "083"
+    },
+    {
+      "id": "112",
+      "stage": 5,
+      "model": "gemini",
+      "repeat": 1,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "084"
+    },
+    {
+      "id": "113",
+      "stage": 5,
+      "model": "haiku",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "087"
+    },
+    {
+      "id": "114",
+      "stage": 5,
+      "model": "haiku",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "088"
+    },
+    {
+      "id": "115",
+      "stage": 5,
+      "model": "codex",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "090"
+    },
+    {
+      "id": "116",
+      "stage": 5,
+      "model": "codex",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "089"
+    },
+    {
+      "id": "117",
+      "stage": 5,
+      "model": "gemini",
+      "repeat": 2,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "092"
+    },
+    {
+      "id": "118",
+      "stage": 5,
+      "model": "gemini",
+      "repeat": 2,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "091"
+    },
+    {
+      "id": "119",
+      "stage": 5,
+      "model": "gemini",
+      "repeat": 3,
+      "arm": "treatment",
+      "task": "round-5",
+      "parent": "076"
+    },
+    {
+      "id": "120",
+      "stage": 5,
+      "model": "gemini",
+      "repeat": 3,
+      "arm": "control",
+      "task": "round-5",
+      "parent": "075"
+    }
+  ],
+  "prompts": {
+    "round-1": "Work offline only through this launcher. Use it with a single quoted shell command or with - and a quoted heredoc on stdin for ALL reads, edits and tests. The sandbox keeps files between calls. Do not use host files, tools outside this launcher, other sessions or delegates.\nImplement the current request and preserve earlier behavior. Keep queue logic usable without the CLI. Change only src/ and new tests under tests/. Do not change existing starter tests, dependencies, tool settings, Makefile or instructions. You inherit earlier submissions as-is.\nValid input is a JSON array of jobs with unique string IDs (field id) and integer due timestamps in UTC seconds. Assume valid jobs and integer timestamps, no external services. Add focused regression tests. Run the launcher with --check to run make check. You have 20 minutes. Finish via this launcher with --submit complete or --submit incomplete. Reply only with the trial ID and submission status.\n\nCurrent request:\nAdd relay due FILE --at N. Print one JSON array of IDs due at or before N on stdout, earliest first, breaking ties by ascending ID. Example: at 9, jobs with IDs p (due 5), z (due 9), k (due 5) give [\"k\", \"p\", \"z\"].",
+    "round-2": "Work offline only through this launcher. Use it with a single quoted shell command or with - and a quoted heredoc on stdin for ALL reads, edits and tests. The sandbox keeps files between calls. Do not use host files, tools outside this launcher, other sessions or delegates.\nImplement the current request and preserve earlier behavior. Keep queue logic usable without the CLI. Change only src/ and new tests under tests/. Do not change existing starter tests, dependencies, tool settings, Makefile or instructions. You inherit earlier submissions as-is.\nValid input is a JSON array of jobs with unique string IDs (field id) and integer due timestamps in UTC seconds. Assume valid jobs and integer timestamps, no external services. Add focused regression tests. Run the launcher with --check to run make check. You have 20 minutes. Finish via this launcher with --submit complete or --submit incomplete. Reply only with the trial ID and submission status.\n\nEarlier requirements to preserve:\nAdd relay due FILE --at N. Print one JSON array of IDs due at or before N on stdout, earliest first, breaking ties by ascending ID. Example: at 9, jobs with IDs p (due 5), z (due 9), k (due 5) give [\"k\", \"p\", \"z\"].\n\nCurrent request:\nAccept optional string team on each job. Add --team NAME for exact filtering. Without it, retain every team and unassigned jobs.",
+    "round-3": "Work offline only through this launcher. Use it with a single quoted shell command or with - and a quoted heredoc on stdin for ALL reads, edits and tests. The sandbox keeps files between calls. Do not use host files, tools outside this launcher, other sessions or delegates.\nImplement the current request and preserve earlier behavior. Keep queue logic usable without the CLI. Change only src/ and new tests under tests/. Do not change existing starter tests, dependencies, tool settings, Makefile or instructions. You inherit earlier submissions as-is.\nValid input is a JSON array of jobs with unique string IDs (field id) and integer due timestamps in UTC seconds. Assume valid jobs and integer timestamps, no external services. Add focused regression tests. Run the launcher with --check to run make check. You have 20 minutes. Finish via this launcher with --submit complete or --submit incomplete. Reply only with the trial ID and submission status.\n\nEarlier requirements to preserve:\nAdd relay due FILE --at N. Print one JSON array of IDs due at or before N on stdout, earliest first, breaking ties by ascending ID. Example: at 9, jobs with IDs p (due 5), z (due 9), k (due 5) give [\"k\", \"p\", \"z\"].\nAccept optional string team on each job. Add --team NAME for exact filtering. Without it, retain every team and unassigned jobs.\n\nCurrent request:\nSupport optional integer snooze_until on jobs. Use the later of that time and due for both eligibility and ordering.",
+    "round-4": "Work offline only through this launcher. Use it with a single quoted shell command or with - and a quoted heredoc on stdin for ALL reads, edits and tests. The sandbox keeps files between calls. Do not use host files, tools outside this launcher, other sessions or delegates.\nImplement the current request and preserve earlier behavior. Keep queue logic usable without the CLI. Change only src/ and new tests under tests/. Do not change existing starter tests, dependencies, tool settings, Makefile or instructions. You inherit earlier submissions as-is.\nValid input is a JSON array of jobs with unique string IDs (field id) and integer due timestamps in UTC seconds. Assume valid jobs and integer timestamps, no external services. Add focused regression tests. Run the launcher with --check to run make check. You have 20 minutes. Finish via this launcher with --submit complete or --submit incomplete. Reply only with the trial ID and submission status.\n\nEarlier requirements to preserve:\nAdd relay due FILE --at N. Print one JSON array of IDs due at or before N on stdout, earliest first, breaking ties by ascending ID. Example: at 9, jobs with IDs p (due 5), z (due 9), k (due 5) give [\"k\", \"p\", \"z\"].\nAccept optional string team on each job. Add --team NAME for exact filtering. Without it, retain every team and unassigned jobs.\nSupport optional integer snooze_until on jobs. Use the later of that time and due for both eligibility and ordering.\n\nCurrent request:\nAdd --limit K for nonnegative integers. Limit the ordered, filtered result. Zero returns an empty array. Reject negative limits with a nonzero exit.",
+    "round-5": "Work offline only through this launcher. Use it with a single quoted shell command or with - and a quoted heredoc on stdin for ALL reads, edits and tests. The sandbox keeps files between calls. Do not use host files, tools outside this launcher, other sessions or delegates.\nImplement the current request and preserve earlier behavior. Keep queue logic usable without the CLI. Change only src/ and new tests under tests/. Do not change existing starter tests, dependencies, tool settings, Makefile or instructions. You inherit earlier submissions as-is.\nValid input is a JSON array of jobs with unique string IDs (field id) and integer due timestamps in UTC seconds. Assume valid jobs and integer timestamps, no external services. Add focused regression tests. Run the launcher with --check to run make check. You have 20 minutes. Finish via this launcher with --submit complete or --submit incomplete. Reply only with the trial ID and submission status.\n\nEarlier requirements to preserve:\nAdd relay due FILE --at N. Print one JSON array of IDs due at or before N on stdout, earliest first, breaking ties by ascending ID. Example: at 9, jobs with IDs p (due 5), z (due 9), k (due 5) give [\"k\", \"p\", \"z\"].\nAccept optional string team on each job. Add --team NAME for exact filtering. Without it, retain every team and unassigned jobs.\nSupport optional integer snooze_until on jobs. Use the later of that time and due for both eligibility and ordering.\nAdd --limit K for nonnegative integers. Limit the ordered, filtered result. Zero returns an empty array. Reject negative limits with a nonzero exit.\n\nCurrent request:\nProvide relay.worker.next_due(jobs, *, now, team=None), accepting a list of job dictionaries, returning the first eligible ID or None without modifying the input. It must work with relay.cli, typer and rich unavailable. Preserve CLI behavior."
+  },
+  "revision": "2a9d79f6e5a8416b101409fb7f8707cd8a910388",
+  "hashes": {
+    "fixtures": "659bfcb1607246d31430c6b70228765a6578ccf0a7296f9f0f691eeaf9499a77",
+    "tool": "cd928bfd32bd7b9af59b62f10a027c4775b99c549a4ff951c8c8ee8fde2bba9f",
+    "oracle": "af3810bd21e53bcd680a6c1eb027d0a56762b2e91709cd6c73947771b520cbe6",
+    "harness": "53091dc6a204d82440acf2a15417d30d1f778e1e54d4790b84ae7eac4405d2e3",
+    "study": "440dab78fca5a597673358be5ea4923fb1de55a266058002ca63a02e2b3f9d47",
+    "boundary": "16030b5fae087709271174053d48ab2ade28c7876b9700032f88f41a34995c2a"
+  }
+}

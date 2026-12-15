@@ -4,12 +4,12 @@ import ast
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
 from hypragent.config import VerifyTarget
 from hypragent.fs import atomic_write_text, clean_subprocess_env
+from hypragent.process import CommandLimitError, run_text
 
 _MAX_OUTPUT_CHARS = 4000
 _TS_FUNC_RE = re.compile(
@@ -38,17 +38,9 @@ def run_checker_command(
     if extra_env is not None:
         env.update(extra_env)
     try:
-        proc = subprocess.run(
-            command,
-            cwd=cwd,
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=timeout_seconds,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return None, f"Checker timed out after {timeout_seconds}s."
+        proc = run_text(command, cwd=cwd, env=env, timeout=timeout_seconds)
+    except CommandLimitError as exc:
+        return None, str(exc)
     except OSError as exc:
         return None, f"Failed to execute checker `{command[0]}`: {exc}"
     parts = [chunk.strip() for chunk in (proc.stdout, proc.stderr) if chunk.strip()]

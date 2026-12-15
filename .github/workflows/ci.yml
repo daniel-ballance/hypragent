@@ -34,7 +34,7 @@ jobs:
         run: uv sync --locked
 
       - name: Run full Stage 0-4 verification gate
-        run: uv run hypragent gate --full --require-live cli-version --require-live missing-project
+        run: uv run --locked hypragent gate --full --frozen --require-live cli-version --require-live missing-project
 
       - name: Validate PR commits and title
         if: github.event_name == 'pull_request'
