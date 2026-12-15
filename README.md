@@ -130,8 +130,10 @@ The root project provides the CLI. The [evaluation harness](evals/README.md)
 in `evals/` compares coding workflows using independent acceptance tests.
 See the [pilot](evals/reports/pilot/README.md) and
 [historical trials](evals/reports/history-05892f3/README.md) for results
-and limitations. The [proposed maintenance study](evals/experiments/maintenance.md)
-asks how earlier changes affect the next contributor.
+and limitations. In the [five-round maintenance study](evals/reports/maintenance-2a9d79f/README.md),
+no submitted queue violated the import rule. A separate replay found eight
+projects whose checks missed a broken worker after we introduced a CLI
+dependency. See [how to test isolation](docs/practices/testing.md#test-imports-in-a-fresh-process).
 
 To work on hypragent itself, use `uv run hypragent` in this checkout.
 Refresh a standalone local installation with

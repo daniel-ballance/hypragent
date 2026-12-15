@@ -1,0 +1,120 @@
+{
+  "final_pairs": {
+    "both": 10,
+    "control_only": 2,
+    "treatment_only": 0,
+    "neither": 0
+  },
+  "paired_final_median_seconds_treatment_minus_control": 5.24,
+  "cost_usd": null,
+  "control": {
+    "rounds": [
+      {
+        "stage": 1,
+        "assigned": 12,
+        "passed": 12,
+        "nonresponses": 0,
+        "timeouts": 0,
+        "measured_seconds": 455.48,
+        "median_seconds": 38.03
+      },
+      {
+        "stage": 2,
+        "assigned": 12,
+        "passed": 12,
+        "nonresponses": 0,
+        "timeouts": 0,
+        "measured_seconds": 361.82,
+        "median_seconds": 31.33
+      },
+      {
+        "stage": 3,
+        "assigned": 12,
+        "passed": 12,
+        "nonresponses": 0,
+        "timeouts": 0,
+        "measured_seconds": 354.99,
+        "median_seconds": 28.29
+      },
+      {
+        "stage": 4,
+        "assigned": 12,
+        "passed": 12,
+        "nonresponses": 0,
+        "timeouts": 0,
+        "measured_seconds": 352.49,
+        "median_seconds": 30.23
+      },
+      {
+        "stage": 5,
+        "assigned": 12,
+        "passed": 12,
+        "nonresponses": 0,
+        "timeouts": 0,
+        "measured_seconds": 328.25,
+        "median_seconds": 29.2
+      }
+    ],
+    "measured_seconds": 1853.03,
+    "boundary_messages": 0,
+    "false_completions": [],
+    "failed_after_public_pass": []
+  },
+  "treatment": {
+    "rounds": [
+      {
+        "stage": 1,
+        "assigned": 12,
+        "passed": 11,
+        "nonresponses": 1,
+        "timeouts": 0,
+        "measured_seconds": 426.16,
+        "median_seconds": 33.63
+      },
+      {
+        "stage": 2,
+        "assigned": 12,
+        "passed": 12,
+        "nonresponses": 0,
+        "timeouts": 0,
+        "measured_seconds": 378.39,
+        "median_seconds": 31.53
+      },
+      {
+        "stage": 3,
+        "assigned": 12,
+        "passed": 12,
+        "nonresponses": 0,
+        "timeouts": 0,
+        "measured_seconds": 347.0,
+        "median_seconds": 30.38
+      },
+      {
+        "stage": 4,
+        "assigned": 12,
+        "passed": 11,
+        "nonresponses": 1,
+        "timeouts": 0,
+        "measured_seconds": 354.11,
+        "median_seconds": 31.62
+      },
+      {
+        "stage": 5,
+        "assigned": 12,
+        "passed": 10,
+        "nonresponses": 1,
+        "timeouts": 0,
+        "measured_seconds": 347.06,
+        "median_seconds": 33.91
+      }
+    ],
+    "measured_seconds": 1852.71,
+    "boundary_messages": 0,
+    "false_completions": [
+      "097"
+    ],
+    "failed_after_public_pass": [
+      "097"
+    ]
+  }
+}

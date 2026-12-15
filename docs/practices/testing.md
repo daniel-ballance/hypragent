@@ -52,6 +52,37 @@ For a race, pause one operation on an event, change the state, then release
 it. Bound the wait so a missing event yields a useful failure. A sleep only
 tests the schedule your machine happened to choose.
 
+## Test imports in a fresh process
+
+Suppose a background worker must run without the CLI. A test that blocks
+Typer and reloads the worker can still reuse a queue module loaded by an
+earlier import. In a [replay of 23 workers](../../evals/reports/maintenance-2a9d79f/README.md#a-separate-test-of-what-the-checks-detect),
+that happened in eight projects. Their checks passed even though the
+installed worker could no longer start without Typer.
+
+Run the installed package in a new interpreter. Block the optional modules
+before the first application import and exercise the operation as well as
+the import. For example, run this in the environment containing Relay.
+
+```python
+import subprocess
+import sys
+
+
+def test_worker_without_cli(tmp_path):
+    program = """
+import sys
+for name in ("relay.cli", "typer", "rich"):
+    sys.modules[name] = None
+from relay.worker import next_due
+assert next_due([{"id": "x", "due": 3}], now=3) == "x"
+"""
+    subprocess.run([sys.executable, "-I", "-c", program], cwd=tmp_path, check=True)
+```
+
+The test covers the path the worker used. An import boundary also checks
+modules that this example never loads.
+
 ## Keep feedback trustworthy
 
 `hypragent tests` audits selected sleep calls and source reads. If a

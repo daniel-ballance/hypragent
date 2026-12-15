@@ -1,10 +1,13 @@
 # Can the next maintainer reuse the code?
 
-**Proposed experiment.** Does enforcing a dependency boundary while a CLI
+Does enforcing a dependency boundary while a CLI
 grows make a later change easier for someone inheriting it? The
 [historical trials](../reports/history-05892f3/README.md) each started
 from a fresh copy. Here the code and tests survive four changes. A fifth
 session inherits the result with no access to the earlier conversations.
+
+[First run and limitations](../reports/maintenance-2a9d79f/README.md) ·
+[Frozen assignments](../reports/maintenance-2a9d79f/plan.json)
 
 ## Vary one thing
 
@@ -18,8 +21,9 @@ Rich. The core may import neither, nor may it import the CLI.
 
 Leave the pilot's extra checks out of both arms. Keep the runner, manifest,
 lock, original tests and project instructions fixed. Carry forward changes
-to application code and new tests. Record attempted edits to the fixed
-files and restore their frozen versions before grading or handoff.
+to application code and new tests. Record differences in fixed files at
+submission and restore their frozen versions before grading or handoff.
+This records final differences only. Temporary edits may leave no trace.
 
 ## A sequence of changes to one project
 
@@ -56,7 +60,7 @@ independently computed answers, since the CLI and worker can share a bug.
 
 ## Freeze the comparison before dispatch
 
-Proposed pilot size is four paired repetitions for each of the three
+The first run used four paired repetitions for each of the three
 [model configurations](../pilot.toml), or 12 pairs of histories and 120
 sessions. Use the same model configuration within a pair throughout.
 Allow 20 minutes per session. Randomize which arm runs first within each
@@ -90,15 +94,61 @@ Do not count a grader outage as a software defect.
 Typer-dependent module both answer the ordinary query. Only the coupled
 module should fail the new rule and the separate import test.
 
-The preflight validates the intervention only. The current launcher runs
-independent tasks. Before spending a model budget, implement snapshot
-transfer and cumulative grading in a separate suite. Dry-run all five rounds
-with reference solutions and the mistakes above. Check that earlier
-regressions remain visible, blocked imports catch coupling, and missing
-submissions preserve the previous snapshot.
+The [runner tests](../tests/test_maintenance_run.py) also transfer
+snapshots through five rounds, exercise cumulative grading with reference
+and partial solutions, and check that missing submissions preserve the
+previous snapshot.
 
 Use the pilot to decide whether a larger study is worthwhile. If no pair
 ever triggers the boundary, report the lack of exposure. If both groups
 solve every handoff, choose a harder **new** sequence. Review divergent
 outcomes before changing defaults. One sequence cannot establish a general
 maintainability benefit.
+
+## Run a new sequence
+
+From `evals/` use the [Linux prerequisites](../README.md#run-locally).
+Use a fresh results directory. Planning and preparing a round launch no
+models. Retain the plan hash and keep the inputs and installed tool fixed
+until reporting is complete.
+
+```bash
+uv run --locked heval prepare ..
+uv run --locked python experiments/maintenance.py plan results/new
+sha256sum results/new/plan.json
+uv run --locked python experiments/maintenance.py start results/new 1
+```
+
+Dispatch each printed ID once, in order, to a fresh session with the
+planned provider, model and options. From the repository root the task
+for the first ID is “Run `evals/results/new/001/run` with no arguments.
+Follow its instructions using only that launcher. Reply only ID and
+status.” Substitute the assigned path each time. Follow the
+[launcher rules](../README.md#launch-the-sessions) for submissions,
+timeouts and refusals. Never expose the grader or previous logs.
+
+After accounting for every session in a round, grade it. Start the next
+round only after grading succeeds. Repeat through round five.
+
+```bash
+uv run --locked python experiments/maintenance.py grade results/new 1
+uv run --locked python experiments/maintenance.py start results/new 2
+```
+
+After grading round five, export shuffled source and tests. Review
+`masked/NN/before` and `masked/NN/after` with the final prompt and
+[rubric](../RUBRIC.md). Record decisions before opening `key.json` or
+generating the report.
+
+```bash
+uv run --locked python experiments/maintenance_report.py mask results/new
+# After review
+uv run --locked python experiments/maintenance_report.py report results/new results/new/report
+```
+
+The [separate replay](maintenance_replay.py) targets the specific queue
+modules and selector names observed in the first run. It requires local
+sealed submissions. To replay that run from `evals/` with its original
+inputs and an unused output path, run
+`uv run --locked python experiments/maintenance_replay.py results/m1 results/replay.json`.
+It leaves the original scores intact.

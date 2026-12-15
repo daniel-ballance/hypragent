@@ -6,10 +6,17 @@ fresh installation. A separate replay measures what the gate can detect.
 
 [First pilot and limitations](reports/pilot/README.md) · [All assignments](reports/pilot/trials.csv) · [Developer workflow audit](reports/workflow-audit/README.md)
 
-The [maintenance study design](experiments/maintenance.md) asks whether
-a dependency boundary helps the next maintainer after several changes to
-the same project. Its offline preflight runs with `make check-evals-full`.
-The proposed model study has not run.
+## Maintenance study
+
+The [five-round study](reports/maintenance-2a9d79f/README.md) followed 12
+pairs of project histories through 120 assignments. Both groups passed the
+final handoff in 10 pairs. The two control-only wins involved refusals.
+No submitted code triggered the experimental import rule. A separate
+replay introduced a dependency that broke 22 workers, eight of which
+still passed their public checks.
+
+See the [protocol and runner](experiments/maintenance.md) and
+[offline checks on agent-framework and pi-packages](reports/maintenance-2a9d79f/projects.md).
 
 ## Historical benchmark
 
@@ -166,12 +173,13 @@ uv run heval review results/run-02
 
 All trial shell commands run inside Bubblewrap with a private network
 namespace. The launcher exposes the fixture, system utilities, a Python
-runtime, uv, a private cache and, for treatment only, hypragent. The
+runtime, uv and a private cache. The original pilot exposes Hypragent to
+treatment only. The maintenance study exposes it to both groups. The
 host model is instructed to work only through this launcher. A host with
 unrestricted shell tools could ignore that instruction. Use separate worker
 machines and a remote grading service for adversarial evaluations.
 
-The original pilot measures the whole configured workflow. To isolate
-one rule, vary only that rule in a future paired experiment. Choose the
+The original pilot measures the whole configured workflow. The maintenance
+study varies a single rule. Choose the
 acceptance criteria and scoring rules before launch and keep new cases
 separate from the inputs used to tune a check.
