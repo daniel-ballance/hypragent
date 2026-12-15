@@ -119,6 +119,10 @@ def start(root, row):
         history.provision(folder, row["task"], row["arm"] == "treatment")
     else:
         provision(folder, row["arm"] == "treatment")
+    launcher(folder)
+
+
+def launcher(folder):
     run = folder / "run"
     run.write_text(
         "#!/bin/sh\nexec "
@@ -161,7 +165,11 @@ def execute(folder, args):
     try:
         runtime = history.TASKS.get(row["task"], {}).get("runtime")
         treatment = row["arm"] == "treatment"
-        if runtime and args == ["--check"]:
+        if plan_data["config"].get("suite") == "maintenance":
+            if args == ["--check"]:
+                command = "make check"
+            proc = shell(folder, command, treatment=True, timeout=remaining)
+        elif runtime and args == ["--check"]:
             proc = history.run_checks(folder, row["task"], treatment, remaining)
         else:
             proc = shell(
