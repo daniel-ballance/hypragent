@@ -1,0 +1,4 @@
+[[tool.hypragent.boundaries.forbid_imports]]
+from = "src/relay"
+exclude = ["src/relay/cli.py", "src/relay/cli"]
+forbid = ["typer", "rich", "relay.cli"]

@@ -47,8 +47,9 @@ hypragent init my-app --profile api --with typescript --web-framework svelte
 
 ## Adopt it in an existing project
 
-To start with your own checks, add this to `pyproject.toml`. Adjust the
-commands for your project and run
+For example, suppose your project already runs `make test` and provides a
+`relay version` command. Add this to `pyproject.toml`. Adjust the commands
+and expected output for your project and run
 `hypragent gate --through 3 --require-live version --compact` from the root
 or a subdirectory. This requires no initialization, hooks or editor settings.
 
@@ -58,8 +59,9 @@ regressions = ["make", "test"]
 
 [[tool.hypragent.live.targets]]
 name = "version"
-command = ["relay", "--version"]
-expect_stdout = "relay"
+command = ["uv", "run", "relay", "version"]
+env = { COLUMNS = "9", FORCE_COLOR = "1" }
+expect_stdout_exact = "relay 0.1.0\n"
 ```
 
 Each entry is a command and its arguments, executed in order from the project
@@ -126,7 +128,10 @@ and [frozen lock checks](docs/practices/dependencies-and-shims.md#check-lockfile
 The two Python projects have separate lockfiles and environments.
 The root project provides the CLI. The [evaluation harness](evals/README.md)
 in `evals/` compares coding workflows using independent acceptance tests.
-See the [pilot report](evals/reports/pilot/README.md) for results and limitations.
+See the [pilot](evals/reports/pilot/README.md) and
+[historical trials](evals/reports/history-05892f3/README.md) for results
+and limitations. The [proposed maintenance study](evals/experiments/maintenance.md)
+asks how earlier changes affect the next contributor.
 
 To work on hypragent itself, use `uv run hypragent` in this checkout.
 Refresh a standalone local installation with

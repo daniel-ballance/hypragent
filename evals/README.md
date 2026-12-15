@@ -6,6 +6,11 @@ fresh installation. A separate replay measures what the gate can detect.
 
 [First pilot and limitations](reports/pilot/README.md) · [All assignments](reports/pilot/trials.csv) · [Developer workflow audit](reports/workflow-audit/README.md)
 
+The [maintenance study design](experiments/maintenance.md) asks whether
+a dependency boundary helps the next maintainer after several changes to
+the same project. Its offline preflight runs with `make check-evals-full`.
+The proposed model study has not run.
+
 ## Historical benchmark
 
 [Results from 120 sessions](reports/history-05892f3/README.md) include all
